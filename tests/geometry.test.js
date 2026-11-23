@@ -40,7 +40,7 @@ for (const s of SCENARIOS) {
     const obs = solid.map(toRect);
     const car = bodyRect(centerToRear(s.start));
     obs.forEach((o, i) => assert.equal(rectsOverlap(car, o), false, `start overlaps obstacle ${i} (${solid[i].type})`));
-    for (const t of s.targets) {
+    for (const t of (s.stages || [s.targets]).flat()) {
       const tr = toRect(t);
       obs.forEach((o, i) => {
         if (solid[i].type === 'car' || solid[i].type === 'tree') assert.equal(rectsOverlap(tr, o), false, `target overlaps ${solid[i].type} ${i}`);

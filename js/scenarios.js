@@ -54,7 +54,7 @@ const rect = (x, y, w, h, fill, extra = {}) => ({ type: 'rect', x, y, w, h, angl
 const line = (pts, color = C.paint, width = 0.12, dash = null) => ({ type: 'line', pts, color, width, dash });
 const tree = (x, y, r = 1.1) => ({ type: 'tree', x, y, r, layer: 'top' });
 const curb = (x, y, w, h, angle = 0) => ({ type: 'curb', x, y, w, h, angle });
-/** Walls along the top and bottom map edges (behind the sidewalks), like the car-park walls. */
+/** Walls along the top and bottom map edges (behind the sidewalks). */
 const edgeWalls = (W, H, t = 0.3) => [
   { type: 'wall', x: W / 2, y: t / 2, w: W, h: t, angle: 0 },
   { type: 'wall', x: W / 2, y: H - t / 2, w: W, h: t, angle: 0 },
@@ -335,98 +335,61 @@ function angledScenario({ id, title, description, difficulty, alphaDeg, entry, t
   };
 }
 
-// ---------------------------------------------------------------- car park
+// ---------------------------------------------------------------- parking lot
 
-function carParkScenario({ id, title, description, difficulty, mode, seed }) {
+/**
+ * A single road lane with a row of perpendicular bays on its left, hedges on the right, behind the
+ * bays and closing the road's far end. Two stages: park in any free bay (a run of free bays counts
+ * as one wide spot), then drive back out to the exit.
+ * pattern: one character per bay, 'C' = parked car, '.' = free.
+ */
+function parkingLotScenario({ id, title, description, difficulty, pattern, seed }) {
   const rand = mulberry32(seed);
-  const bw = 2.6, depth = 5, aisle = 4; // very tight car park
-  const bx0 = 6, count = 7;                  // bays per row
-  const rowEnd = bx0 + count * bw;           // 24.2
-  const islandR = [rowEnd, rowEnd + 1.6];    // end-of-row island on the right
-  const lane = [islandR[1], islandR[1] + aisle]; // narrow U-turn lane
-  const colX = [lane[1], lane[1] + depth];   // column of bays along the right wall
-  const LW = colX[1] + 0.4;                  // lot width incl. right wall
-  const X0 = 0;
-  const yA = 0.4, yAisle1 = yA + depth, yB = yAisle1 + aisle, yMid = yB + depth;
-  const yAisle2 = yMid + depth, yC = yAisle2 + aisle, yBottom = yC + depth;
-  const H = yBottom + 0.4;
-  const rows = {
-    A: { y0: yA, cy: yA + depth / 2 },
-    B1: { y0: yB, cy: yB + depth / 2 },
-    B2: { y0: yMid, cy: yMid + depth / 2 },
-    C: { y0: yC, cy: yC + depth / 2 },
-  };
-  const aisle1 = (yAisle1 + yB) / 2;   // centre line of aisle 1
-  const aisle2 = (yAisle2 + yC) / 2;   // centre line of aisle 2
-  const bayX = (i) => bx0 + (i + 0.5) * bw;
-  const colCount = Math.floor((yBottom - yA) / bw);
-  const colY = (j) => yA + (j + 0.5) * bw;
+  const bw = 2.6, depth = 5, lane = 5.5, hedge = 1.0;
+  const n = pattern.length, lotEnd = n * bw;      // bays span x = 0 … lotEnd
+  const X0 = -10, XE = lotEnd + 2.6;                // map extent; road runs X0 … XE - hedge
+  const yBay = hedge, yRoad = yBay + depth, yRoadEnd = yRoad + lane, H = yRoadEnd + hedge;
+  const roadY = (yRoad + yRoadEnd) / 2;
 
   const scenery = [
-    rect(LW / 2, H / 2, LW, H, C.lot),
+    rect((X0 + XE) / 2, (yRoad + yRoadEnd) / 2, XE - X0, lane, C.asphalt),
+    rect(lotEnd / 2 + 0.5, yBay + depth / 2, lotEnd + 1, depth, C.lot),
+    line([[0, yRoad], [lotEnd, yRoad]], C.paint, 0.12),
   ];
-  for (const r of Object.values(rows)) {
-    for (let i = 0; i <= count; i++) {
-      const x = bx0 + i * bw;
-      scenery.push(line([[x, r.y0], [x, r.y0 + depth]], C.paint, 0.12));
-    }
-  }
-  for (let j = 0; j <= colCount; j++) {
-    const y = yA + j * bw;
-    scenery.push(line([[colX[0], y], [colX[1], y]], C.paint, 0.12));
-  }
-  scenery.push(line([[bx0, yMid], [rowEnd, yMid]], C.paint, 0.12));
-  for (const x of [10, 19]) scenery.push({ type: 'arrow', x, y: aisle1, angle: 0, len: 2.4 });
-  for (const x of [19, 10]) scenery.push({ type: 'arrow', x, y: aisle2, angle: PI, len: 2.4 });
-  scenery.push({ type: 'arrow', x: (lane[0] + lane[1]) / 2, y: yMid, angle: PI / 2, len: 2.4 });
-  const ix = (islandR[0] + islandR[1]) / 2;
-  scenery.push(tree(2.0, yB + 2.6, 1.0), tree(4.0, yAisle2 - 2.6, 1.1), tree(ix, yB + 0.6, 0.75), tree(ix, yMid, 0.75), tree(ix, yAisle2 - 0.6, 0.75));
+  for (let i = 0; i <= n; i++) scenery.push(line([[i * bw, yBay], [i * bw, yRoad]], C.paint, 0.12));
+  scenery.push({ type: 'arrow', x: 4, y: roadY, angle: 0, len: 2.4 });
+  scenery.push({ type: 'arrow', x: lotEnd - 4, y: roadY, angle: 0, len: 2.4 });
 
+  const hedgeRect = (x0, y0, x1, y1) => ({ type: 'hedge', x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0, angle: 0 });
   const obstacles = [
-    { type: 'wall', x: LW / 2, y: 0.2, w: LW, h: 0.4, angle: 0 },
-    { type: 'wall', x: LW / 2, y: H - 0.2, w: LW, h: 0.4, angle: 0 },
-    { type: 'wall', x: LW - 0.2, y: H / 2, w: 0.4, h: H, angle: 0 },
-
-    { type: 'island', x: (0.4 + bx0) / 2, y: yMid, w: bx0 - 0.4, h: 2 * depth - 0.2, angle: 0 },
-    { type: 'island', x: ix, y: yMid, w: islandR[1] - islandR[0], h: 2 * depth - 0.2, angle: 0 },
+    hedgeRect(X0, 0, XE, yBay),                    // behind the bays
+    hedgeRect(X0, yBay, 0, yRoad),                 // left of the bays, beside the entry road
+    hedgeRect(lotEnd + 0.4, yBay, XE, yRoad),      // right of the last bay
+    hedgeRect(X0, yRoadEnd, XE, H),                // right-hand side of the road
+    hedgeRect(XE - hedge, yRoad, XE, yRoadEnd),    // closes the road off
   ];
-  obstacles.push({ type: 'wall', x: 0.2, y: H / 2, w: 0.4, h: H, angle: 0 }); // left wall
+  const bayX = (i) => (i + 0.5) * bw;
+  [...pattern].forEach((ch, i) => {
+    if (ch === 'C') obstacles.push(parkedCar(rand, bayX(i), yBay + depth / 2, rand() < 0.6 ? PI / 2 : -PI / 2));
+  });
 
-  let start, targets;
-  const empty = new Set();
-  if (mode === 'exit') {
-    empty.add('B1:1');               // the player's own bay
-    empty.add('A:4'); empty.add('C:2'); empty.add('R:8');
-    start = { x: bayX(1), y: rows.B1.cy, angle: -PI / 2 };
-    targets = [{ // exit box at the far end of aisle 2
-      x: 3.2, y: aisle2, w: 5.4, h: aisle - 0.1, angle: 0, headings: [PI], tol: 20,
-      requireStop: false, label: 'EXIT',
-    }];
-  } else {
-    const free = [['A', 5], ['B2', 2], ['C', 4]];
-    targets = free.map(([row, i]) => {
-      empty.add(`${row}:${i}`);
-      return { x: bayX(i), y: rows[row].cy, w: bw, h: depth, angle: 0, headings: [PI / 2, -PI / 2], tol: 7 };
-    });
-    start = { x: 3.7, y: aisle1, angle: 0 }; // inside the car park, at the start of aisle 1
+  // Stage 1: each run of free bays is one spot; the car may sit anywhere in it, nose in or out.
+  const spots = [];
+  for (const m of pattern.matchAll(/\.+/g)) {
+    const x0 = m.index * bw, x1 = (m.index + m[0].length) * bw;
+    spots.push({ x: (x0 + x1) / 2, y: yBay + depth / 2, w: x1 - x0, h: depth, angle: 0, headings: [PI / 2, -PI / 2], tol: 8 });
   }
-  for (const [name, r] of Object.entries(rows)) {
-    for (let i = 0; i < count; i++) {
-      if (empty.has(`${name}:${i}`)) continue;
-      obstacles.push(parkedCar(rand, bayX(i), r.cy, rand() < 0.6 ? PI / 2 : -PI / 2));
-    }
-  }
-  // Right-hand column: these parked cars delimit the U-turn lane.
-  for (let j = 0; j < colCount; j++) {
-    if (empty.has(`R:${j}`)) continue;
-    obstacles.push(parkedCar(rand, (colX[0] + colX[1]) / 2, colY(j), rand() < 0.6 ? 0 : PI));
-  }
+  // Stage 2: drive back out of the lot, either way round.
+  const exit = { x: X0 + 3.6, y: roadY, w: 6, h: lane - 0.3, angle: 0, headings: [0, PI], tol: 25, requireStop: false, label: 'EXIT' };
+
   return {
     id, title, description, difficulty,
-    bounds: { x: X0, y: 0, w: LW - X0, h: H },
+    bounds: { x: X0, y: 0, w: XE - X0, h: H },
     bg: C.grass,
-    start,
-    targets,
+    start: { x: -2.6, y: roadY, angle: 0 },
+    targets: spots,
+    stages: [spots, [exit]],
+    stageHints: ['', 'Parked! Now drive back out of the lot to the EXIT.'],
     obstacles,
     scenery,
   };
@@ -485,15 +448,15 @@ const ALL = [
     description: 'A gap only a little longer than your car. Expect a few shunts.',
     gap: 5.5, gapStart: 17, seed: 23,
   }),
-  carParkScenario({
-    id: 'carpark-exit', title: 'Leave the car park', difficulty: 'Medium',
-    description: 'Pull out of your bay, turn right, U-turn into the next aisle and drive to the exit box.',
-    mode: 'exit', seed: 101,
+  parkingLotScenario({
+    id: 'parking-lot-easy', title: 'Parking lot', difficulty: 'Easy',
+    description: 'Park in any free spot (the double-width gaps leave plenty of room), then drive back out of the lot.',
+    pattern: 'CC..C..CC', seed: 101,
   }),
-  carParkScenario({
-    id: 'carpark-find-slot', title: 'Find a free bay', difficulty: 'Medium',
-    description: 'Find any of the three free bays in the busy car park and park in it.',
-    mode: 'find', seed: 202,
+  parkingLotScenario({
+    id: 'parking-lot-hard', title: 'Busy parking lot', difficulty: 'Medium',
+    description: 'Only two single spots are free. Park in one, then drive back out of the lot.',
+    pattern: 'CC.CCC.CC', seed: 202,
   }),
 ];
 
@@ -509,8 +472,8 @@ const PAR = {
   'parallel-forward': 0,
   'parallel-easy': 1,
   'parallel-tight': 2,
-  'carpark-exit': 2,
-  'carpark-find-slot': 2,
+  'parking-lot-easy': 2,
+  'parking-lot-hard': 3,
 };
 
 /** Scenarios grouped by theme; levels go from easier to harder. */
@@ -519,7 +482,7 @@ export const GROUPS = [
   { id: 'turn-around', title: 'Turning around', description: 'Turn around on a street lined with parked cars.', levels: ['turn-around-empty', 'two-point-turn', 'multi-point-turn'] },
   { id: 'perpendicular', title: 'Perpendicular parking', description: 'Bays at right angles to the aisle, nose-in and reversing.', levels: ['perpendicular-forward', 'perpendicular-reverse'] },
   { id: 'parallel', title: 'Parallel parking', description: 'Park in a gap along the curb, forward and in reverse.', levels: ['parallel-forward', 'parallel-easy', 'parallel-tight'] },
-  { id: 'car-park', title: 'Car park', description: 'Find your way around a tight, busy car park.', levels: ['carpark-exit', 'carpark-find-slot'] },
+  { id: 'parking-lot', title: 'Parking lot', description: 'Park in a free spot, then drive back out.', levels: ['parking-lot-easy', 'parking-lot-hard'] },
 ];
 
 /** All scenarios in play order (group by group). */

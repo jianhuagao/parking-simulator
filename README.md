@@ -18,8 +18,8 @@ Every scenario has its own URL, so you can send a link straight to one:
 | Parallel parking | Forward parallel | 0 | https://potocpav.github.io/parking-simulator/#/play/parallel-forward |
 | | Parallel parking | 1 | https://potocpav.github.io/parking-simulator/#/play/parallel-easy |
 | | Tight parallel | 2 | https://potocpav.github.io/parking-simulator/#/play/parallel-tight |
-| Car park | Leave the car park | 2 | https://potocpav.github.io/parking-simulator/#/play/carpark-exit |
-| | Find a free bay | 2 | https://potocpav.github.io/parking-simulator/#/play/carpark-find-slot |
+| Parking lot | Parking lot | 2 | https://potocpav.github.io/parking-simulator/#/play/parking-lot-easy |
+| | Busy parking lot | 3 | https://potocpav.github.io/parking-simulator/#/play/parking-lot-hard |
 
 Groups have their own links too, for example https://potocpav.github.io/parking-simulator/#/group/parallel.
 
@@ -36,7 +36,7 @@ Groups have their own links too, for example https://potocpav.github.io/parking-
 - Speed is capped at parking pace: 18 km/h forward and 13 km/h in reverse. Pressing the opposite pedal brakes first.
 - Curbs, sidewalks and grass islands can be driven over; each wheel thuds as it crosses a curb, but nothing else happens. Walls, parked cars, tree trunks and the map edges are solid.
 - Bumping into something stops the car and shows a red marker. That direction stays blocked; drive the other way to back out. Parked cars you hit keep scratch marks where you hit them until you reset.
-- To finish, put the car fully inside the dashed box, facing the chevrons, and **hold still for 1 second**. The car-park exit only needs you to drive into the finish box.
+- To finish, put the car fully inside the dashed box, facing the chevrons, and **hold still for 1 second**. The parking-lot levels have two steps: park in any free spot (anywhere within a wide gap, nose in or reversed, within 8° of perpendicular), then drive back out into the EXIT box. The exit box only needs you to drive into it, either way round.
 
 The camera follows the car and turns with it, so the car always points up the screen. The predicted front-wheel paths (1.5 m ahead and behind, for the current steering) are always shown. The ⚙ menu lets you toggle **parking sensors**, **driven path**, **high resolution** (full screen pixel density; off by default on touch devices, where it costs a lot of frame rate), **pre-rendered scenery** (draws everything static from one cached image; whether that is faster depends on the browser, so compare with the FPS readout), **on-screen controls** (on by default on touch devices) and **sound**.
 
@@ -103,7 +103,7 @@ tests/            node:test unit tests
 
 ### Adding a scenario
 
-Add an entry to the `ALL` list in `js/scenarios.js`, then add its id to a group in `GROUPS` and give it a par in `PAR`. The existing helpers (`streetScenario`, `lotScenario`, `angledScenario`, `carParkScenario`) cover most layouts. The raw shape is:
+Add an entry to the `ALL` list in `js/scenarios.js`, then add its id to a group in `GROUPS` and give it a par in `PAR`. The existing helpers (`streetScenario`, `turnAroundScenario`, `lotScenario`, `angledScenario`, `parkingLotScenario`) cover most layouts. The raw shape is:
 
 ```js
 {
@@ -113,6 +113,8 @@ Add an entry to the `ALL` list in `js/scenarios.js`, then add its id to a group 
   bg: '#5f8a43',                  // ground colour
   start: { x, y, angle },         // car body centre; angle in radians, 0 = facing right, +y is down
   targets: [{ x, y, w, h, angle, headings: [rad], tol: 7, requireStop: true, label }],
+  stages: [[...targets], [...targets]],  // optional: reach one target of each stage in turn
+  stageHints: ['', 'Now drive out…'],    // optional: hint shown when a stage starts
   obstacles: [{ type: 'car' | 'curb' | 'wall' | 'island' | 'hedge' | 'post', x, y, w, h, angle, color }],
   scenery: [{ type: 'rect' | 'line' | 'tree' | 'arrow' | 'text', layer: 'ground' | 'top', ... }],
 }

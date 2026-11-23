@@ -50,6 +50,7 @@ const game = new Game(els.canvas, input, {
   onFrame: (g) => { updateHud(g); syncSound(); sound.update(g); },
   onSuccess: showSuccess,
   onCurb: (speed) => sound.curb(speed),
+  onStage: (i) => { if (current?.stageHints?.[i]) toast(current.stageHints[i]); },
   onCrash: (isNew, impact) => {
     if (!isNew) return;
     sound.bump(impact);

@@ -99,7 +99,7 @@ export class Game {
     this.curbZones = all.filter((o) => DRIVABLE.has(o.type)).map((o) => ({
       ...o, hw: o.hw + 0.02, hh: o.hh + 0.02, up: Math.sign(o.y - cy) || 1,
     }));
-    this.targets = scenario.targets.map(toRect);
+    this.stages = scenario.stages || [scenario.targets]; // each stage: targets to reach in turn
     this.reset();
   }
 
@@ -126,7 +126,7 @@ export class Game {
     this.wheelPrev = null;
     this.trailAcc = 0;
     this.hold = 0;
-    this.targetStatus = {};
+    this.setStage(0);
     this.state = 'playing';
     this.cam = null;
     this.acc = 0;
@@ -316,12 +316,20 @@ export class Game {
     this.markers = this.markers.filter((m) => m.life > 0);
   }
 
+  setStage(i) {
+    this.stage = i;
+    this.stageSpecs = this.stages[i];
+    this.targets = this.stageSpecs.map(toRect);
+    this.targetStatus = {};
+    this.hold = 0;
+  }
+
   checkTargets(dt) {
     const body = bodyRect(this.pose);
     const cs = corners(body);
     let best = { index: -1, inside: false, ok: false, progress: 0 };
     this.targets.forEach((t, i) => {
-      const spec = this.scenario.targets[i];
+      const spec = this.stageSpecs[i];
       const inside = cs.every(([x, y]) => pointInRect(x, y, t));
       if (!inside) return;
       const tol = (spec.tol * Math.PI) / 180;
@@ -330,12 +338,17 @@ export class Game {
       const ok = headingOk && stopped;
       if (!best.inside || (ok && !best.ok)) best = { index: i, inside, ok, headingOk, stopped, progress: 0 };
     });
-    const spec = best.index >= 0 ? this.scenario.targets[best.index] : null;
+    const spec = best.index >= 0 ? this.stageSpecs[best.index] : null;
     const holdNeeded = spec && spec.requireStop === false ? 0 : HOLD_TIME;
     if (best.ok) this.hold += dt;
     else this.hold = 0;
     best.progress = holdNeeded ? Math.min(1, this.hold / holdNeeded) : 1;
     this.targetStatus = best;
+    if (best.ok && this.hold >= holdNeeded && this.stage < this.stages.length - 1) {
+      this.setStage(this.stage + 1);   // e.g. parked: now drive out
+      this.hooks.onStage?.(this.stage);
+      return;
+    }
     if (best.ok && this.hold >= holdNeeded) {
       this.state = 'success';
       this.v = 0;
@@ -410,7 +423,7 @@ export class Game {
       drawGround(ctx, sc);
       drawScenery(ctx, sc, 'ground');
     }
-    drawTargets(ctx, sc.targets, this.targetStatus, this.time);
+    drawTargets(ctx, this.stageSpecs, this.targetStatus, this.time);
     if (this.settings.trail) drawPaths(ctx, this.trail, '#1c1c1c', 0.85, 0.14);
     if (!cached) {
       drawObstacles(ctx, sc, this.brokenParked);
