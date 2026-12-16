@@ -29,6 +29,8 @@ import {
 } from '../js/custom.js';
 import { SAMPLE_LEVELS, getSampleLevel } from '../js/samples.js';
 import { drawGround } from '../js/render.js';
+import { Game } from '../js/game.js';
+import { centerToRear } from '../js/car.js';
 
 const D2R = Math.PI / 180;
 
@@ -377,7 +379,7 @@ test('downloadLevel is a no-op outside a browser', () => {
 });
 
 test('built-in sample levels are valid, unique and playable', () => {
-  assert.equal(SAMPLE_LEVELS.length, 3);
+  assert.equal(SAMPLE_LEVELS.length, 2);
   const ids = SAMPLE_LEVELS.map((l) => l.id);
   assert.equal(new Set(ids).size, ids.length, 'sample ids are unique');
   for (const level of SAMPLE_LEVELS) {
@@ -432,4 +434,25 @@ test('drawGround paints the perimeter wall only for custom levels', () => {
       assert.equal(inside, false, `wall stroke inside map: ${[x, y, w, h]}`);
     }
   }
+});
+
+test('parking sensors see the perimeter wall in custom levels only', () => {
+  // Same bound walls Game.load builds for a 34x22 map.
+  const b = { x: 0, y: 0, w: 34, h: 22 }, t = 2;
+  const walls = [
+    { type: 'bound', x: b.x + b.w / 2, y: b.y - t / 2, hw: (b.w + 2 * t) / 2, hh: t / 2, angle: 0 },
+    { type: 'bound', x: b.x + b.w / 2, y: b.y + b.h + t / 2, hw: (b.w + 2 * t) / 2, hh: t / 2, angle: 0 },
+    { type: 'bound', x: b.x - t / 2, y: b.y + b.h / 2, hw: t / 2, hh: (b.h + 2 * t) / 2, angle: 0 },
+    { type: 'bound', x: b.x + b.w + t / 2, y: b.y + b.h / 2, hw: t / 2, hh: (b.h + 2 * t) / 2, angle: 0 },
+  ];
+  // Car centre 3.2 m from the west wall, nose pointing at it: front bumper
+  // is about 1 m from the wall, inside the 1.5 m sensor range.
+  const pose = centerToRear({ x: 3.2, y: 11, angle: Math.PI });
+  const sensorsFor = (custom) => Game.prototype.computeSensors.call({
+    scenario: { custom }, obstacles: walls, pose,
+  });
+  const custom = sensorsFor(true);
+  assert.ok(Math.min(...custom.front) < 1.5, `custom front sensors see wall: ${custom.front}`);
+  const builtin = sensorsFor(false);
+  assert.ok(Math.min(...builtin.front) >= 1.5, 'built-in sensor behaviour unchanged');
 });

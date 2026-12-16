@@ -360,8 +360,11 @@ export class Game {
   computeSensors() {
     const body = bodyRect(this.pose);
     const c = Math.cos(body.angle), s = Math.sin(body.angle);
+    // Custom levels have a visible perimeter wall, so the sensors must see it
+    // too; built-in scenarios keep their original sensor behaviour.
     const near = this.obstacles.filter(
-      (o) => o.type !== 'bound' && Math.hypot(o.x - body.x, o.y - body.y) < Math.hypot(o.hw, o.hh) + 5,
+      (o) => (o.type !== 'bound' || this.scenario.custom)
+        && Math.hypot(o.x - body.x, o.y - body.y) < Math.hypot(o.hw, o.hh) + 5,
     );
     const zone = (rays) => {
       let best = Infinity;
