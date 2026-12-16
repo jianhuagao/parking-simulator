@@ -34,7 +34,7 @@ Groups have their own links too, for example https://potocpav.github.io/parking-
 
 - The wheels turn at a fixed rate while you hold a key and, when you let go, **return to straight as the car rolls**, in proportion to the distance driven (about 4 m from full lock). They stay put while the car is stopped.
 - Speed is capped at parking pace: 18 km/h forward and 13 km/h in reverse. Pressing the opposite pedal brakes first.
-- Curbs, sidewalks and grass islands can be driven over; each wheel thuds as it crosses a curb, but nothing else happens. Walls, parked cars, tree trunks and the map edges are solid.
+- Curbs, sidewalks and grass islands can be driven over; each wheel thuds as it crosses a curb, but nothing else happens. Walls, parked cars, tree trunks, traffic cones, barriers and the map edges are solid.
 - Bumping into something stops the car and shows a red marker. That direction stays blocked; drive the other way to back out. Parked cars you hit keep scratch marks where you hit them until you reset.
 - To finish, put the car fully inside the dashed box, facing the chevrons, and **hold still for 1 second**. The parking-lot levels have two steps: park in any free spot (anywhere within a wide gap, nose in or reversed, within 8° of perpendicular), then drive back out into the EXIT box. The exit box only needs you to drive into it, either way round.
 
@@ -49,6 +49,63 @@ There is no timer. Each run counts **reversals**, meaning how many times the car
 In the main menu, scenarios are grouped by type. Each group is a stacked card with one progress mark per level (○ not done, ✓ completed, ★ perfect). Click a group to open its levels in a pop-up: a two-column grid of level cards, each showing its par (for example "Par: 1 reversal") and your best result. Go back with the ‹ button in its top-left corner, Esc, or a click outside.
 
 Your progress stays in your browser's `localStorage`. For each level it keeps your best result: fewest crashes, then fewest reversals. Results from the earlier time-based version still count as completed. The menu header shows how many levels you've completed, your ★ count, and the total crashes across your best runs.
+
+## Custom levels
+
+The main menu has a **Custom levels** section where you can build your own parking challenge, play-test it, and share it as a JSON file.
+
+- **＋ New level** opens the editor (`#/editor/new`, then `#/editor/<id>`). Pick a prop from the palette and tap/click the map to place it; drag props to move them, use the ⟳ handle, the rotate buttons/slider, or `[` / `]` to rotate, and the property panel to set exact position, angle, size and colour. Zoom with the buttons, mouse wheel or pinch; drag empty ground (or use the Pan tool) to move the view. `Delete` removes the selected prop, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redoes, `Esc` cancels, arrow keys nudge.
+- The level panel sets the name, description, par (target reversals), map size and ground colour. A **Checks** list flags problems live — for example the start or target overlapping a solid prop, or a target too small for the car. Play-testing is blocked while there are ✕ errors; saving asks first and lets you keep a work in progress.
+- **Save** stores the level in your browser's `localStorage` (key `parksim.v1.customLevels`), so it survives reloads. While editing, changes are also autosaved as a draft; reopening the editor restores the draft and offers to discard it. Saved levels appear in the Custom levels list with Play / Edit / Duplicate / Export / Delete. Finishing a custom level records your best result just like a built-in one, and the success dialog leads back to the editor or the custom list. The ✎ Edit button in the game top bar jumps straight back into the editor.
+- **Export** downloads the level as `<level-name>.parking-level.json`; **Copy JSON** in the editor puts the same JSON on the clipboard. **Import…** accepts a JSON file or pasted JSON text. Imports are validated (schema version, prop types, sizes, counts) and rejected with an explanation if anything is off — existing levels are never overwritten; if the imported id is taken, the copy gets a fresh id.
+
+### Props
+
+| Prop | Default size | Solid? | Notes |
+|---|---|---|---|
+| Parked car | 4.38 × 1.83 m | yes | colour adjustable; gets scratch marks when bumped |
+| Wall | 4 × 0.4 m | yes | colour adjustable |
+| Traffic cone | 0.5 × 0.5 m | yes | orange with a white reflective band |
+| Barrier | 2 × 0.35 m | yes | striped road barrier on feet |
+| Tree | 2.2 m canopy | trunk only | canopy is drawn over the car; the 0.6 m trunk is solid |
+| Hedge | 3 × 1 m | yes | |
+| Post | 0.35 × 0.35 m | yes | yellow bollard |
+| Curb | 4 × 0.25 m | no | drivable, wheels thud crossing it |
+| Island | 4 × 2 m | no | drivable grass island |
+
+Plus the two special markers: the **start** (where the player car spawns, with a direction arrow) and the **target bay** (park fully inside, facing its heading, hold still for 1 second). A level holds at most 300 props; the map can be 12–80 m wide and 10–60 m tall.
+
+### Level JSON format
+
+Exports are versioned (`schemaVersion: 1`). Angles are in degrees, coordinates in metres from the map's top-left corner, rectangles are centre-based with `w` measured along `angle`:
+
+```json
+{
+  "format": "parking-trainer-custom-level",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-16T00:00:00.000Z",
+  "level": {
+    "schemaVersion": 1,
+    "id": "custom-example",
+    "name": "Cone slalom",
+    "description": "Thread between the cones and park in the bay.",
+    "par": 1,
+    "map": { "w": 34, "h": 22, "bg": "#474b52" },
+    "start": { "x": 4, "y": 11, "angle": 0 },
+    "target": { "x": 29, "y": 4.5, "w": 5, "h": 2.6, "angle": -90, "heading": -90 },
+    "items": [
+      { "id": "item-1", "type": "car", "x": 26.5, "y": 4.5, "w": 4.38, "h": 1.83, "angle": -90, "color": "#1565c0" },
+      { "id": "item-2", "type": "cone", "x": 12, "y": 6, "w": 0.5, "h": 0.5, "angle": 0, "color": "#e65100" },
+      { "id": "item-3", "type": "barrier", "x": 18, "y": 16, "w": 2, "h": 0.35, "angle": 0, "color": "#f9a825" },
+      { "id": "item-4", "type": "tree", "x": 8, "y": 4, "w": 2.2, "h": 2.2, "angle": 0, "color": "#2e7d32" }
+    ],
+    "createdAt": "2026-12-16T00:00:00.000Z",
+    "updatedAt": "2026-12-16T00:00:00.000Z"
+  }
+}
+```
+
+Import also accepts the bare `level` object without the wrapper. Unknown prop types, out-of-range sizes, bad colours and more than 300 props are rejected.
 
 ## Run locally
 
@@ -98,6 +155,8 @@ js/audio.js       synthesised engine, sensor-beep and bump sounds
 js/menu.js        scenario cards with rendered previews
 js/storage.js     localStorage (best results, settings)
 js/scenarios.js   scenario definitions
+js/custom.js      custom level model: schema, validation, import/export, storage
+js/editor.js      custom level editor (canvas, palette, property panel)
 tests/            node:test unit tests
 ```
 
@@ -115,7 +174,7 @@ Add an entry to the `ALL` list in `js/scenarios.js`, then add its id to a group 
   targets: [{ x, y, w, h, angle, headings: [rad], tol: 7, requireStop: true, label }],
   stages: [[...targets], [...targets]],  // optional: reach one target of each stage in turn
   stageHints: ['', 'Now drive out…'],    // optional: hint shown when a stage starts
-  obstacles: [{ type: 'car' | 'curb' | 'wall' | 'island' | 'hedge' | 'post', x, y, w, h, angle, color }],
+  obstacles: [{ type: 'car' | 'curb' | 'wall' | 'island' | 'hedge' | 'post' | 'cone' | 'barrier', x, y, w, h, angle, color }],
   scenery: [{ type: 'rect' | 'line' | 'tree' | 'arrow' | 'text', layer: 'ground' | 'top', ... }],
 }
 ```

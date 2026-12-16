@@ -48,6 +48,44 @@
       </div>
     </div>
 
+    <section class="menu-section" id="custom-section">
+      <div class="section-head">
+        <h2>Custom levels</h2>
+        <span id="custom-summary" class="summary"></span>
+        <div class="custom-head-btns">
+          <button id="custom-new" class="btn small primary">＋ New level</button>
+          <button id="custom-import-btn" class="btn small">Import…</button>
+          <input id="custom-import-file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p class="hint">Build your own parking challenge: place parked cars, walls, cones, barriers, trees and more, then play-test it. Levels are saved in this browser and can be exported as JSON to share.</p>
+      <div id="custom-status" class="custom-status" role="status"></div>
+      <div id="custom-list" class="custom-list"></div>
+    </section>
+
+    <div id="import-overlay" class="group-overlay" hidden>
+      <div class="group-dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
+        <div class="group-head">
+          <button id="import-close" class="close-btn" aria-label="Close import">‹</button>
+          <div>
+            <h2 id="import-title">Import a custom level</h2>
+            <p>Choose a level JSON file, or paste the JSON text below.</p>
+          </div>
+        </div>
+        <div class="import-body">
+          <button id="import-file-btn" class="btn primary">Choose JSON file…</button>
+          <label class="import-paste-label">…or paste JSON
+            <textarea id="import-text" rows="8" spellcheck="false" placeholder='{"format":"parking-trainer-custom-level", …}'></textarea>
+          </label>
+          <div id="import-error" class="import-error" role="alert" hidden></div>
+          <div class="dlg-btns">
+            <button id="import-paste-btn" class="btn primary">Import pasted JSON</button>
+            <button id="import-cancel" class="btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <section class="menu-section help">
       <h2>Controls</h2>
       <div class="help-grid">
@@ -67,6 +105,9 @@
     </footer>
   </main>
 
+  <!-- ============================== EDITOR ============================== -->
+  <div id="editor-view" hidden></div>
+
   <!-- ============================== GAME ============================== -->
   <div id="game-view" hidden>
     <canvas id="world"></canvas>
@@ -79,6 +120,7 @@
         <span title="Crashes" class="crash-stat">✸ <b id="stat-crashes">0</b><i id="star-crash" class="star">★</i></span>
       </div>
       <button id="btn-sound" class="bar-btn" title="Sound on/off" aria-label="Sound on/off">🔊</button>
+      <button id="btn-edit" class="bar-btn" title="Back to the level editor" hidden>✎<span class="lbl"> Edit</span></button>
       <button id="btn-reset" class="bar-btn" title="Reset (R)">⟲<span class="lbl"> Reset</span></button>
       <button id="btn-options" class="bar-btn" title="Options">⚙</button>
       <button id="btn-fullscreen" class="bar-btn" title="Full screen" aria-label="Full screen" hidden><svg class="fs-enter" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="fs-exit" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>

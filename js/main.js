@@ -1,12 +1,23 @@
 // Boot, hash routing and DOM glue.
-//   #/                  scenario groups
+//   #/                  scenario groups (+ custom levels section)
 //   #/group/<groupId>   the levels of one group
-//   #/play/<scenarioId> a level
+//   #/play/<scenarioId> a level (built-in id or custom-<id>)
+//   #/custom            main menu, scrolled to custom levels
+//   #/editor/new        new custom level in the editor
+//   #/editor/<id>       edit a custom level
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { Sound } from './audio.js';
 import { buildGroupCards, buildLevelCards, formatBest, progressSummary, renderThumbnails } from './menu.js';
 import { getGroup, getScenario, GROUPS, nextScenario, SCENARIOS } from './scenarios.js';
+import {
+  cloneLevel, deleteCustomLevel, downloadLevel, getCustomLevel, levelToScenario,
+  loadCustomLevels, loadDraft, newCustomLevel, parseImportedLevel, saveDraft,
+  upsertCustomLevel, validateLevel,
+} from './custom.js';
+import { mountEditor } from './editor.js';
+import { renderPreview } from './render.js';
+import { bodyRect, centerToRear } from './car.js';
 import * as storage from './storage.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -14,6 +25,11 @@ const $ = (sel) => document.querySelector(sel);
 const els = {
   menuView: $('#menu-view'),
   gameView: $('#game-view'),
+  editorView: $('#editor-view'),
+  customList: $('#custom-list'),
+  customSummary: $('#custom-summary'),
+  customStatus: $('#custom-status'),
+  importOverlay: $('#import-overlay'),
   track: $('#card-track'),
   summary: $('#progress-summary'),
   resume: $('#resume-btn'),
@@ -83,8 +99,153 @@ els.groupOverlay.addEventListener('click', (e) => {
   if (e.target === els.groupOverlay) nav('#/');
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !els.groupOverlay.hidden && !els.menuView.hidden) nav('#/');
+  if (e.key !== 'Escape' || els.menuView.hidden) return;
+  if (!els.importOverlay.hidden) closeImport();
+  else if (!els.groupOverlay.hidden) nav('#/');
 });
+
+// ------------------------------------------------------------ custom levels
+
+const customScenarioCache = new Map(); // id -> {updatedAt, scenario}
+function customScenario(id) {
+  const level = getCustomLevel(id);
+  if (!level) return null;
+  const hit = customScenarioCache.get(id);
+  if (hit && hit.updatedAt === level.updatedAt) return hit.scenario;
+  const scenario = levelToScenario(level);
+  customScenarioCache.set(id, { updatedAt: level.updatedAt, scenario });
+  return scenario;
+}
+/** Built-in scenario or a custom level converted to one; null if unknown. */
+function findScenario(id) {
+  return getScenario(id) || customScenario(id);
+}
+const isCustom = (s) => !!s?.custom;
+
+function customStatus(text, kind = '') {
+  els.customStatus.textContent = text;
+  els.customStatus.className = `custom-status ${kind}`;
+}
+
+function renderCustomList(progress) {
+  const levels = loadCustomLevels().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  els.customSummary.textContent = levels.length
+    ? `${levels.length} level${levels.length === 1 ? '' : 's'} saved in this browser`
+    : 'None yet — make your first one';
+  els.customList.innerHTML = '';
+  if (!levels.length) {
+    els.customList.innerHTML = '<div class="custom-empty">No custom levels yet.<br>Tap <b>＋ New level</b> to build one, or <b>Import…</b> a level JSON someone shared.</div>';
+    return;
+  }
+  for (const level of levels) {
+    const scenario = levelToScenario(level);
+    const best = progress[level.id];
+    const { errors } = validateLevel(level);
+    const card = document.createElement('article');
+    card.className = 'custom-card';
+    card.innerHTML = `
+      <div class="thumb"><canvas></canvas></div>
+      <div class="card-body">
+        <div class="card-head"><h3></h3><span class="diff">Custom</span></div>
+        <p></p>
+        <div class="custom-meta"></div>
+        <div class="best"></div>
+        <div class="custom-actions">
+          <button class="btn small primary" data-ca="play">▶ Play</button>
+          <button class="btn small" data-ca="edit">✎ Edit</button>
+          <button class="btn small" data-ca="duplicate">Duplicate</button>
+          <button class="btn small" data-ca="export">Export</button>
+          <button class="btn small danger" data-ca="delete">Delete</button>
+        </div>
+      </div>`;
+    card.querySelector('h3').textContent = level.name;
+    card.querySelector('p').textContent = level.description || 'Custom level';
+    const when = level.updatedAt ? new Date(level.updatedAt).toLocaleString() : '';
+    card.querySelector('.custom-meta').textContent =
+      `${level.items.length} props · par ${level.par} · ${level.map.w}×${level.map.h} m${when ? ` · updated ${when}` : ''}${errors.length ? ' · ⚠ needs fixes before play' : ''}`;
+    card.querySelector('.best').textContent = best ? formatBest(best, level.par) : 'Not completed yet';
+    card.querySelectorAll('[data-ca]').forEach((btn) => btn.addEventListener('click', () => {
+      const act = btn.dataset.ca;
+      if (act === 'play') {
+        if (errors.length) { customStatus(`“${level.name}” can't be played yet: ${errors[0]}`, 'error'); return; }
+        nav(`#/play/${level.id}`);
+      } else if (act === 'edit') nav(`#/editor/${level.id}`);
+      else if (act === 'duplicate') {
+        const copy = upsertCustomLevel(cloneLevel(level));
+        if (!copy) { customStatus('Duplicate failed — browser storage may be full.', 'error'); return; }
+        customStatus(`Duplicated as “${copy.name}”.`, 'ok');
+        showMenu();
+      } else if (act === 'export') downloadLevel(level);
+      else if (act === 'delete') {
+        if (confirm(`Delete custom level “${level.name}”? This cannot be undone.`)) {
+          deleteCustomLevel(level.id);
+          customScenarioCache.delete(level.id);
+          customStatus(`Deleted “${level.name}”.`, 'ok');
+          showMenu();
+        }
+      }
+    }));
+    els.customList.appendChild(card);
+    requestAnimationFrame(() => {
+      const b = bodyRect(centerToRear(scenario.start));
+      renderPreview(card.querySelector('canvas'), scenario, { x: b.x, y: b.y, angle: b.angle });
+    });
+  }
+}
+
+$('#custom-new').addEventListener('click', () => nav('#/editor/new'));
+
+// Import: file picker + paste dialog. Imported levels always get a fresh id if
+// theirs is taken, so importing never overwrites an existing level.
+function importLevelText(text) {
+  const { ok, level, errors } = parseImportedLevel(text);
+  if (!ok) return { ok: false, errors };
+  if (getCustomLevel(level.id)) level.id = cloneLevel(level).id;
+  const saved = upsertCustomLevel(level);
+  if (!saved) return { ok: false, errors: ['Could not save the imported level — browser storage may be full.'] };
+  return { ok: true, level: saved };
+}
+function finishImport(result) {
+  if (!result.ok) {
+    const msg = `Import failed:\n${result.errors.join('\n')}`;
+    const errEl = $('#import-error');
+    errEl.textContent = msg;
+    errEl.hidden = false;
+    customStatus(msg.replace('\n', ' '), 'error');
+    return false;
+  }
+  els.importOverlay.hidden = true;
+  document.body.classList.remove('modal-open');
+  customStatus(`Imported “${result.level.name}” — find it in your custom levels below.`, 'ok');
+  showMenu(null, { scrollCustom: true });
+  return true;
+}
+const importFile = $('#custom-import-file');
+async function handleImportFile(file) {
+  if (!file) return;
+  try {
+    finishImport(importLevelText(await file.text()));
+  } catch {
+    finishImport({ ok: false, errors: ['Could not read that file.'] });
+  }
+  importFile.value = '';
+}
+importFile.addEventListener('change', () => handleImportFile(importFile.files[0]));
+$('#custom-import-btn').addEventListener('click', () => {
+  $('#import-error').hidden = true;
+  els.importOverlay.hidden = false;
+  document.body.classList.add('modal-open');
+});
+$('#import-file-btn').addEventListener('click', () => importFile.click());
+$('#import-paste-btn').addEventListener('click', () => {
+  const text = $('#import-text').value.trim();
+  if (!text) { finishImport({ ok: false, errors: ['Paste the level JSON first, or choose a file.'] }); return; }
+  if (finishImport(importLevelText(text))) $('#import-text').value = '';
+});
+const closeImport = () => { els.importOverlay.hidden = true; document.body.classList.remove('modal-open'); };
+$('#import-close').addEventListener('click', closeImport);
+$('#import-cancel').addEventListener('click', closeImport);
+els.importOverlay.addEventListener('click', (e) => { if (e.target === els.importOverlay) closeImport(); });
 
 // ------------------------------------------------------------ options
 
@@ -127,9 +288,15 @@ document.addEventListener('pointerdown', (e) => {
 
 // ------------------------------------------------------------ game buttons
 
-const groupHash = () => (current ? `#/group/${current.group}` : '#/');
+const groupHash = () => {
+  if (!current) return '#/';
+  return isCustom(current) ? '#/custom' : `#/group/${current.group}`;
+};
 const blurAfter = (fn) => (e) => { e.currentTarget.blur(); fn(); };
 $('#btn-menu').addEventListener('click', blurAfter(() => nav(groupHash())));
+$('#btn-edit').addEventListener('click', blurAfter(() => {
+  if (isCustom(current)) nav(`#/editor/${current.customId}`);
+}));
 $('#btn-reset').addEventListener('click', blurAfter(() => restart()));
 $('#btn-sound').addEventListener('click', blurAfter(() => {
   settings.sound = !settings.sound;
@@ -160,6 +327,7 @@ if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
 $('#success-restart').addEventListener('click', blurAfter(() => restart()));
 $('#success-menu').addEventListener('click', blurAfter(() => nav(groupHash())));
 $('#success-next').addEventListener('click', blurAfter(() => {
+  if (isCustom(current)) { nav(`#/editor/${current.customId}`); return; }
   const n = current && nextScenario(current.id);
   if (n) nav(`#/play/${n.id}`);
 }));
@@ -209,12 +377,19 @@ function showSuccess(result) {
   $('#success-best').textContent = formatBest(best, current.par);
   $('#success-newbest').hidden = !(isNewBest && previous);
   $('#success-first').hidden = !!previous;
-  const n = nextScenario(current.id);
   const next = $('#success-next');
-  next.disabled = !n;
-  next.textContent = n ? 'Next scenario →' : 'All scenarios done';
+  if (isCustom(current)) {
+    next.disabled = false;
+    next.textContent = '✎ Back to editor';
+    $('#success-menu').textContent = 'Custom levels';
+  } else {
+    const n = nextScenario(current.id);
+    next.disabled = !n;
+    next.textContent = n ? 'Next scenario →' : 'All scenarios done';
+    $('#success-menu').textContent = 'Back to levels';
+  }
   els.successOverlay.hidden = false;
-  setTimeout(() => (n ? next : $('#success-restart')).focus({ preventScroll: true }), 50);
+  setTimeout(() => (next.disabled ? $('#success-restart') : next).focus({ preventScroll: true }), 50);
 }
 
 // ------------------------------------------------------------ routing
@@ -234,7 +409,14 @@ function hideToast() {
 }
 els.toast.addEventListener('pointerdown', (e) => { e.stopPropagation(); hideToast(); });
 
-function showMenu(group = null) {
+let editorInstance = null;
+function closeEditor() {
+  if (editorInstance) { editorInstance.destroy(); editorInstance = null; }
+  els.editorView.hidden = true;
+}
+
+function showMenu(group = null, { scrollCustom = false } = {}) {
+  closeEditor();
   if (current) resumeId = game.state === 'playing' ? current.id : null;
   current = null;
   sound.setActive(false);
@@ -262,7 +444,11 @@ function showMenu(group = null) {
   }
   els.groupOverlay.hidden = !group;
   document.body.classList.toggle('modal-open', !!group);
-  const rs = resumeId && getScenario(resumeId);
+  renderCustomList(progress);
+  if (scrollCustom) {
+    requestAnimationFrame(() => $('#custom-section').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+  const rs = resumeId && findScenario(resumeId);
   els.resume.hidden = !rs;
   if (rs) {
     els.resume.href = `#/play/${rs.id}`;
@@ -284,10 +470,12 @@ function showMenu(group = null) {
 }
 
 function showGame(id) {
-  const s = getScenario(id);
+  closeEditor();
+  const s = findScenario(id);
   current = s;
   els.menuView.hidden = true;
   els.gameView.hidden = false;
+  $('#btn-edit').hidden = !isCustom(s);
   els.successOverlay.hidden = true;
   els.options.hidden = true;
   els.groupOverlay.hidden = true;
@@ -305,6 +493,41 @@ function showGame(id) {
   toast(`${s.description} Par: ${s.par} reversal${s.par === 1 ? '' : 's'}, no crashes.${keys}`);
 }
 
+function showEditor(id) {
+  let level = null;
+  if (id === 'new') {
+    level = newCustomLevel();
+    saveDraft(level); // so a refresh keeps the same level instead of a fresh one
+    // Swap #/editor/new for #/editor/<id> in place, then render that route.
+    history.replaceState({ chain: ['#/', `#/editor/${level.id}`] }, '', `#/editor/${level.id}`);
+    id = level.id;
+  } else {
+    level = getCustomLevel(id) || loadDraft(id)?.level || null;
+  }
+  if (!level) { nav('#/custom'); return; }
+  if (current) resumeId = game.state === 'playing' ? current.id : null;
+  current = null;
+  sound.setActive(false);
+  game.stop();
+  input.enabled = false;
+  input.clear();
+  els.menuView.hidden = true;
+  els.gameView.hidden = true;
+  els.successOverlay.hidden = true;
+  els.groupOverlay.hidden = true;
+  document.body.classList.remove('modal-open');
+  els.editorView.hidden = false;
+  document.title = `Edit “${level.name}” · Parking Trainer`;
+  closeEditor();
+  els.editorView.hidden = false;
+  editorInstance = mountEditor(els.editorView, {
+    level,
+    onBack: () => nav('#/custom'),
+    onPlay: (levelId) => nav(`#/play/${levelId}`),
+    onSaved: () => customScenarioCache.delete(level.id),
+  });
+}
+
 // ------------------------------------------------------------ history
 //
 // The browser history always mirrors the hierarchy: main menu → group → level. Every entry stores
@@ -314,8 +537,12 @@ function showGame(id) {
 /** Hashes from the main menu down to `hash`, e.g. ['#/', '#/group/parallel', '#/play/parallel-easy']. */
 function chainFor(hash) {
   const p = hash.match(/^#\/play\/([\w-]+)/), g = hash.match(/^#\/group\/([\w-]+)/);
+  const ed = hash.match(/^#\/editor\/([\w-]+)/);
   if (p && getScenario(p[1])) return ['#/', `#/group/${getScenario(p[1]).group}`, `#/play/${p[1]}`];
+  if (p && customScenario(p[1])) return ['#/', `#/editor/${p[1]}`, `#/play/${p[1]}`];
+  if (ed) return ['#/', `#/editor/${ed[1]}`];
   if (g && getGroup(g[1])) return ['#/', `#/group/${g[1]}`];
+  if (hash === '#/custom') return ['#/', '#/custom'];
   return ['#/'];
 }
 
@@ -373,10 +600,15 @@ document.addEventListener('click', (e) => {
 function route() {
   const play = location.hash.match(/^#\/play\/([\w-]+)/);
   const grp = location.hash.match(/^#\/group\/([\w-]+)/);
-  if (play && getScenario(play[1])) {
+  const ed = location.hash.match(/^#\/editor\/([\w-]+)/);
+  if (play && findScenario(play[1])) {
     showGame(play[1]);
+  } else if (ed) {
+    showEditor(ed[1]);
   } else if (grp && getGroup(grp[1])) {
     showMenu(getGroup(grp[1]));
+  } else if (location.hash === '#/custom') {
+    showMenu(null, { scrollCustom: true });
   } else {
     if (location.hash !== '#/') history.replaceState({ chain: ['#/'] }, '', '#/');
     showMenu();

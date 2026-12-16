@@ -40,6 +40,11 @@ function shade(hex, amt) {
   return `rgb(${r},${g},${b})`;
 }
 
+// o.color is only honoured as #rrggbb (what shade() can parse); anything else falls back.
+function safeColor(color, fallback) {
+  return typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : fallback;
+}
+
 function roundRectPath(ctx, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -185,15 +190,17 @@ function drawObstacle(ctx, o, broken) {
         ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
       });
       break;
-    case 'wall':
+    case 'wall': {
+      const color = safeColor(o.color, '#7a7d82');
       withRect(ctx, o, (hw, hh) => {
-        ctx.fillStyle = '#7a7d82';
+        ctx.fillStyle = color;
         ctx.fillRect(-hw, -hh, hw * 2, hh * 2);
-        ctx.strokeStyle = '#a9adb2';
+        ctx.strokeStyle = shade(color, 0.35);
         ctx.lineWidth = 0.06;
         ctx.strokeRect(-hw + 0.03, -hh + 0.03, hw * 2 - 0.06, hh * 2 - 0.06);
       });
       break;
+    }
     case 'island':
       withRect(ctx, o, (hw, hh) => {
         roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, 0.6);
@@ -204,16 +211,89 @@ function drawObstacle(ctx, o, broken) {
         ctx.fill();
       });
       break;
-    case 'hedge':
+    case 'hedge': {
+      const color = safeColor(o.color, '#2f5d27');
       withRect(ctx, o, (hw, hh) => {
         roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, 0.5);
-        ctx.fillStyle = '#2f5d27';
+        ctx.fillStyle = color;
         ctx.fill();
-        ctx.strokeStyle = '#3f7a32';
+        ctx.strokeStyle = shade(color, 0.15);
         ctx.lineWidth = 0.3;
         ctx.stroke();
       });
       break;
+    }
+    case 'cone': {
+      const color = safeColor(o.color, '#e65100');
+      withRect(ctx, o, (hw, hh) => {
+        const r = Math.min(hw, hh);
+        // shadow + square base
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        roundRectPath(ctx, -hw + 0.03, -hh + 0.04, hw * 2, hh * 2, r * 0.25);
+        ctx.fill();
+        roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, r * 0.25);
+        ctx.fillStyle = shade(color, -0.32);
+        ctx.fill();
+        ctx.strokeStyle = shade(color, -0.55);
+        ctx.lineWidth = 0.03;
+        ctx.stroke();
+        // cone body, white reflective band, tip (concentric from above)
+        const disc = (rad, fill) => {
+          ctx.fillStyle = fill;
+          ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI * 2); ctx.fill();
+        };
+        disc(r * 0.8, color);
+        ctx.strokeStyle = shade(color, -0.4);
+        ctx.lineWidth = 0.025;
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2); ctx.stroke();
+        disc(r * 0.6, '#f5f5f5');
+        disc(r * 0.4, color);
+        disc(r * 0.17, shade(color, 0.3));
+        ctx.strokeStyle = shade(color, -0.35);
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2); ctx.stroke();
+      });
+      break;
+    }
+    case 'barrier': {
+      const color = safeColor(o.color, '#c62828');
+      withRect(ctx, o, (hw, hh) => {
+        // shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        roundRectPath(ctx, -hw + 0.04, -hh + 0.05, hw * 2, hh * 2, 0.05);
+        ctx.fill();
+        // feet at both ends, sticking out either side of the board
+        const footW = Math.min(0.22, hw * 0.6);
+        const footX = Math.max(0, hw - footW / 2 - 0.12);
+        ctx.fillStyle = '#37474f';
+        for (const s of [-1, 1]) {
+          roundRectPath(ctx, s * footX - footW / 2, -hh - 0.07, footW, hh * 2 + 0.14, 0.04);
+          ctx.fill();
+        }
+        // board: white with diagonal stripes clipped inside it
+        ctx.save();
+        roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, 0.05);
+        ctx.clip();
+        ctx.fillStyle = '#f5f5f5';
+        ctx.fillRect(-hw, -hh, hw * 2, hh * 2);
+        ctx.fillStyle = color;
+        const stripe = 0.28, lean = hh * 2;
+        for (let x = -hw - lean; x < hw; x += stripe * 2) {
+          ctx.beginPath();
+          ctx.moveTo(x, hh);
+          ctx.lineTo(x + stripe, hh);
+          ctx.lineTo(x + stripe + lean, -hh);
+          ctx.lineTo(x + lean, -hh);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        roundRectPath(ctx, -hw, -hh, hw * 2, hh * 2, 0.05);
+        ctx.strokeStyle = shade(color, -0.55);
+        ctx.lineWidth = 0.04;
+        ctx.stroke();
+      });
+      break;
+    }
     case 'post':
       withRect(ctx, o, (hw, hh) => {
         ctx.fillStyle = '#ffca28';
