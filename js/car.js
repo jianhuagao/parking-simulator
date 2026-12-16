@@ -8,6 +8,8 @@
 // CAR sees a vehicle switch immediately. The default vehicle reproduces the
 // original car exactly.
 
+import { SILHOUETTES } from './silhouettes.js';
+
 const D2R = Math.PI / 180;
 
 export const DEFAULT_VEHICLE_ID = 'hatchback';
@@ -164,10 +166,54 @@ export function centerToRear({ x, y, angle }) {
   return { x: x - c * Math.cos(angle), y: y - c * Math.sin(angle), theta: angle };
 }
 
-/** Body rectangle (centre + half extents + angle) for a rear-axle pose. */
-export function bodyRect(p) {
+/**
+ * On-screen size (metres) of a car sprite drawn for a car of length×width:
+ * exactly as long as the car, and wider than the body by 1/spriteBodyFrac
+ * because the image includes the mirrors. render.js draws with this and
+ * silhouettePoints() collides with this, so picture and physics cannot drift.
+ */
+export function spriteDrawSize(length, width, frac) {
+  return { drawL: length, drawW: width / frac };
+}
+
+const silhouetteCache = new Map();
+
+/**
+ * Collision polygon of vehicle `id`'s sprite silhouette (alpha contour,
+ * mirrors included) in the car's local frame (x forward, y right, origin
+ * at the body centre), scaled to a car of length×width — for the player
+ * that's its real size, for a parked car the obstacle's drawn size.
+ * Returns null for an unknown vehicle.
+ */
+export function silhouettePoints(id, length, width) {
+  const key = `${id}|${length}|${width}`;
+  let pts = silhouetteCache.get(key);
+  if (pts) return pts;
+  const raw = SILHOUETTES[id];
+  const veh = getVehicle(id);
+  if (!raw || !veh) return null;
+  const { drawL, drawW } = spriteDrawSize(length, width, veh.spriteBodyFrac);
+  pts = raw.map(([u, v]) => [(0.5 - v) * drawL, (u - 0.5) * drawW]);
+  silhouetteCache.set(key, pts);
+  return pts;
+}
+
+/** Bounding radius of a local polygon (for collision broad-phase). */
+export function polygonRadius(pts) {
+  let r = 0;
+  for (const [x, y] of pts) r = Math.max(r, Math.hypot(x, y));
+  return r;
+}
+
+/**
+ * Body rectangle (centre + half extents + angle) for a rear-axle pose.
+ * With `silhouette` (the sprite has loaded and is what's drawn) collision
+ * uses the sprite's alpha-contour polygon; otherwise the chamfered
+ * octagon that approximates the vector fallback drawing.
+ */
+export function bodyRect(p, silhouette = false) {
   const c = CAR.centerOffset;
-  return {
+  const body = {
     x: p.x + c * Math.cos(p.theta),
     y: p.y + c * Math.sin(p.theta),
     hw: CAR.length / 2,
@@ -175,6 +221,15 @@ export function bodyRect(p) {
     angle: p.theta,
     shape: 'car', // collision uses the chamfered octagon, not the sharp rect
   };
+  if (silhouette) {
+    const pts = silhouettePoints(CAR.id, CAR.length, CAR.width);
+    if (pts) {
+      body.shape = 'poly';
+      body.points = pts;
+      body.radius = polygonRadius(pts);
+    }
+  }
+  return body;
 }
 
 /** Move the rear axle by arc length ds with front-wheel angle delta (exact arc). */

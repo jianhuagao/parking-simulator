@@ -14,7 +14,8 @@ export function corners(r) {
 }
 
 export function boundingRadius(r) {
-  return Math.hypot(r.hw, r.hh);
+  // Silhouette polygons carry their own radius (mirrors stick out past hh).
+  return r.radius ?? Math.hypot(r.hw, r.hh);
 }
 
 function projectRadius(r, axX, axY) {
@@ -55,11 +56,16 @@ function segIntersect(p1, p2, p3, p4) {
 // ---------------------------------------------------------------- shapes
 //
 // Collision shapes that follow what is drawn, on top of the rect fields:
-//   shape: 'car'    → chamfered octagon. The photorealistic sprites taper at
-//                     the nose/tail, so the rect's sharp corners are empty
-//                     (transparent) and must not collide. The chamfer cuts
-//                     CAR_CUT_X along the length and CAR_CUT_Y across the
-//                     width at each corner (≈ the sprite silhouette).
+//   shape: 'poly'   → `points`: local-frame polygon traced from the sprite's
+//                     alpha contour (js/silhouettes.js, mirrors included).
+//                     This is the precise shape: what you see is what hits.
+//                     It is non-convex (mirror notches), so overlap uses
+//                     exact segment intersection + containment, not SAT.
+//   shape: 'car'    → chamfered octagon, the fallback while a sprite is
+//                     still loading (vector drawing): the rect's sharp
+//                     corners are empty and must not collide. The chamfer
+//                     cuts CAR_CUT_X along the length and CAR_CUT_Y across
+//                     the width at each corner.
 //   shape: 'circle' → circle of radius `circle` (cones, tree trunks).
 //   (absent)        → the plain rect (walls, bounds, barriers: exact).
 // rectsOverlap above stays the pure-rect test for callers that want the
@@ -83,6 +89,7 @@ export function shapePoints(r) {
     }
     return pts;
   }
+  if (r.shape === 'poly' && r.points) return r.points.map(toWorld);
   if (r.shape !== 'car') return corners(r);
   const cx = Math.min(CAR_CUT_X, r.hw * 0.45);
   const cy = Math.min(CAR_CUT_Y, r.hh * 0.55);
@@ -93,9 +100,51 @@ export function shapePoints(r) {
   ].map(toWorld);
 }
 
+/** Ray-casting point-in-polygon (boundary counts as inside). */
+function pointInPolygon(px, py, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > py) !== (yj > py)
+        && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Distance from point to segment. */
+function segDist(px, py, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0
+    : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** Inclusive segment-segment intersection (touching/collinear counts). */
+function segsIntersect(p1, p2, p3, p4) {
+  const d1 = (p4[0] - p3[0]) * (p1[1] - p3[1]) - (p4[1] - p3[1]) * (p1[0] - p3[0]);
+  const d2 = (p4[0] - p3[0]) * (p2[1] - p3[1]) - (p4[1] - p3[1]) * (p2[0] - p3[0]);
+  const d3 = (p2[0] - p1[0]) * (p3[1] - p1[1]) - (p2[1] - p1[1]) * (p3[0] - p1[0]);
+  const d4 = (p2[0] - p1[0]) * (p4[1] - p1[1]) - (p2[1] - p1[1]) * (p4[0] - p1[0]);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+      && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  const onSeg = (p, a, b) => Math.min(a[0], b[0]) <= p[0] && p[0] <= Math.max(a[0], b[0])
+    && Math.min(a[1], b[1]) <= p[1] && p[1] <= Math.max(a[1], b[1]);
+  return (d1 === 0 && onSeg(p1, p3, p4)) || (d2 === 0 && onSeg(p2, p3, p4))
+    || (d3 === 0 && onSeg(p3, p1, p2)) || (d4 === 0 && onSeg(p4, p1, p2));
+}
+
 /** Is a world point inside shape r (grown by `margin`)? */
 export function pointInShape(px, py, r, margin = 0) {
   if (isCircle(r)) return Math.hypot(px - r.x, py - r.y) <= circleRadius(r) + margin;
+  if (r.shape === 'poly' && r.points) {
+    const c = Math.cos(r.angle || 0), s = Math.sin(r.angle || 0);
+    const dx = px - r.x, dy = py - r.y;
+    const lx = dx * c + dy * s, ly = -dx * s + dy * c;
+    if (pointInPolygon(lx, ly, r.points)) return true;
+    if (!margin) return false;
+    return r.points.some((p, i) => segDist(lx, ly, p, r.points[(i + 1) % r.points.length]) <= margin);
+  }
   if (r.shape !== 'car') return pointInRect(px, py, r, margin);
   const c = Math.cos(r.angle), s = Math.sin(r.angle);
   const dx = px - r.x, dy = py - r.y;
@@ -108,19 +157,14 @@ export function pointInShape(px, py, r, margin = 0) {
   return ex <= 0 || ey <= 0 || ex / cx + ey / cy <= 1 + margin / Math.min(cx, cy);
 }
 
-function projectPoints(pts, ax, ay) {
-  let lo = Infinity, hi = -Infinity;
-  for (const [x, y] of pts) {
-    const d = x * ax + y * ay;
-    if (d < lo) lo = d;
-    if (d > hi) hi = d;
-  }
-  return [lo, hi];
-}
-
 /**
- * Separating-axis test for two collision shapes (rect / car octagon / circle
- * in any combination). Touching counts as overlapping, as in rectsOverlap.
+ * Exact overlap test for two collision shapes (silhouette polygon / car
+ * octagon / rect / circle in any combination). Touching counts as
+ * overlapping, as in rectsOverlap. Broad-phase is the bounding-radius
+ * check; polygons then go through AABB rejection, segment intersection
+ * (with per-segment bbox rejection) and a containment test — exact for
+ * the non-convex silhouette, where SAT would false-positive in the
+ * mirror notches.
  */
 export function shapesOverlap(a, b) {
   const rr = boundingRadius(a) + boundingRadius(b);
@@ -129,37 +173,42 @@ export function shapesOverlap(a, b) {
   if (isCircle(a) && isCircle(b)) {
     return Math.hypot(dx, dy) <= circleRadius(a) + circleRadius(b);
   }
+  if (isCircle(a) || isCircle(b)) {
+    const circ = isCircle(a) ? a : b;
+    const other = isCircle(a) ? b : a;
+    const pts = shapePoints(other);
+    if (pointInPolygon(circ.x, circ.y, pts)) return true;
+    const rad = circleRadius(circ);
+    return pts.some((p, i) => segDist(circ.x, circ.y, p, pts[(i + 1) % pts.length]) <= rad);
+  }
   const pa = shapePoints(a), pb = shapePoints(b);
-  const axes = [];
-  for (const pts of [pa, pb]) {
-    for (let i = 0; i < pts.length; i++) {
-      const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length];
-      const ex = x2 - x1, ey = y2 - y1, len = Math.hypot(ex, ey);
-      if (len > 1e-9) axes.push([-ey / len, ex / len]);
+  // AABB rejection.
+  let aMinX = Infinity, aMaxX = -Infinity, aMinY = Infinity, aMaxY = -Infinity;
+  for (const [x, y] of pa) {
+    if (x < aMinX) aMinX = x; if (x > aMaxX) aMaxX = x;
+    if (y < aMinY) aMinY = y; if (y > aMaxY) aMaxY = y;
+  }
+  let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+  for (const [x, y] of pb) {
+    if (x < bMinX) bMinX = x; if (x > bMaxX) bMaxX = x;
+    if (y < bMinY) bMinY = y; if (y > bMaxY) bMaxY = y;
+  }
+  if (aMaxX < bMinX || bMaxX < aMinX || aMaxY < bMinY || bMaxY < aMinY) return false;
+  for (let i = 0; i < pa.length; i++) {
+    const p1 = pa[i], p2 = pa[(i + 1) % pa.length];
+    const minX = Math.min(p1[0], p2[0]), maxX = Math.max(p1[0], p2[0]);
+    const minY = Math.min(p1[1], p2[1]), maxY = Math.max(p1[1], p2[1]);
+    if (maxX < bMinX || minX > bMaxX || maxY < bMinY || minY > bMaxY) continue;
+    for (let j = 0; j < pb.length; j++) {
+      const p3 = pb[j], p4 = pb[(j + 1) % pb.length];
+      if (Math.max(p3[0], p4[0]) < minX || Math.min(p3[0], p4[0]) > maxX
+          || Math.max(p3[1], p4[1]) < minY || Math.min(p3[1], p4[1]) > maxY) continue;
+      if (segsIntersect(p1, p2, p3, p4)) return true;
     }
   }
-  // Circle vs polygon also needs the axis from the closest polygon vertex.
-  for (const [circ, pts] of [[a, pb], [b, pa]]) {
-    if (!isCircle(circ)) continue;
-    let best = null, bestD = Infinity;
-    for (const [x, y] of pts) {
-      const d = (x - circ.x) ** 2 + (y - circ.y) ** 2;
-      if (d < bestD) { bestD = d; best = [x, y]; }
-    }
-    const len = Math.sqrt(bestD);
-    if (len > 1e-9) axes.push([(best[0] - circ.x) / len, (best[1] - circ.y) / len]);
-  }
-  const range = (pts, circ, ax, ay) => {
-    if (!circ) return projectPoints(pts, ax, ay);
-    const d = circ.x * ax + circ.y * ay, rad = circleRadius(circ);
-    return [d - rad, d + rad];
-  };
-  for (const [ax, ay] of axes) {
-    const [alo, ahi] = range(pa, isCircle(a) ? a : null, ax, ay);
-    const [blo, bhi] = range(pb, isCircle(b) ? b : null, ax, ay);
-    if (ahi < blo || bhi < alo) return false;
-  }
-  return true;
+  // No edge crossings: overlap only if one shape contains the other.
+  return pointInPolygon(pa[0][0], pa[0][1], pb)
+    || pointInPolygon(pb[0][0], pb[0][1], pa);
 }
 
 /** Rough contact point of two overlapping shapes: mean of vertices inside the other + edge crossings. */
@@ -199,4 +248,42 @@ export function rayRect(ox, oy, dx, dy, r, maxT) {
   if (tmax < 0) return Infinity;
   const t = Math.max(0, tmin);
   return t <= maxT ? t : Infinity;
+}
+
+/**
+ * Distance along a ray (unit direction) to a collision shape, or Infinity
+ * if missed within maxT. Rects keep the fast slab test; silhouette
+ * polygons and circles are tested exactly, so the parking sensors report
+ * the same outline the collision uses (mirrors included).
+ */
+export function rayShape(ox, oy, dx, dy, r, maxT) {
+  if (isCircle(r)) {
+    const rx = ox - r.x, ry = oy - r.y, rad = circleRadius(r);
+    const b = rx * dx + ry * dy;
+    const c = rx * rx + ry * ry - rad * rad;
+    if (c <= 0) return 0;
+    const disc = b * b - c;
+    if (disc < 0) return Infinity;
+    const t = -b - Math.sqrt(disc);
+    return t >= 0 && t <= maxT ? t : Infinity;
+  }
+  if (r.shape !== 'poly' || !r.points) return rayRect(ox, oy, dx, dy, r, maxT);
+  // Bounding-circle prefilter before walking ~85 edges.
+  const rx = ox - r.x, ry = oy - r.y, rad = boundingRadius(r);
+  const b = rx * dx + ry * dy;
+  if (b > 0 && rx * rx + ry * ry > rad * rad) return Infinity;
+  if (b * b - (rx * rx + ry * ry - rad * rad) < 0) return Infinity;
+  const pts = shapePoints(r);
+  if (pointInPolygon(ox, oy, pts)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const ex = bx - ax, ey = by - ay;
+    const denom = dx * ey - dy * ex;
+    if (Math.abs(denom) < 1e-12) continue;
+    const t = ((ax - ox) * ey - (ay - oy) * ex) / denom;
+    const u = ((ax - ox) * dy - (ay - oy) * dx) / denom;
+    if (t >= 0 && t < best && u >= 0 && u <= 1) best = t;
+  }
+  return best <= maxT ? best : Infinity;
 }

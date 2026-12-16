@@ -1,8 +1,12 @@
 // Game state, fixed-timestep simulation and world rendering.
-import { CAR, advance, bodyRect, centerToRear, currentVehicle, predictPath, wheelPositions, wrapAngle } from './car.js';
-import { contactPoint, corners, pointInRect, rayRect, shapesOverlap } from './collision.js';
 import {
-  applyCamera, drawCar, drawCrashMarkers, drawGround, drawObstacles, drawPaths, drawScar, drawScars, lightPositions, buildLayer, drawLayer,
+  CAR, advance, bodyRect, centerToRear, currentVehicle, polygonRadius,
+  predictPath, silhouettePoints, wheelPositions, wrapAngle,
+} from './car.js';
+import { contactPoint, corners, pointInRect, rayShape, shapesOverlap } from './collision.js';
+import {
+  applyCamera, drawCar, drawCrashMarkers, drawGround, drawObstacles, drawPaths, drawScar, drawScars, isCarSpriteReady,
+  lightPositions, buildLayer, drawLayer, nearestVehicleId, preloadCarSprite,
   drawScenery, drawSensorArcs, drawTargets, followZoom, SENSOR_RANGE, spriteVersion,
 } from './render.js';
 
@@ -49,15 +53,32 @@ function breakLights(r, x, y, set) {
 const toRect = (o) => ({ x: o.x, y: o.y, hw: o.w / 2, hh: o.h / 2, angle: o.angle || 0, type: o.type });
 
 /**
- * Collision shape following what is drawn: parked cars get the chamfered
- * octagon (sprite corners are transparent), cones and tree trunks are
- * circles, everything else (walls, bounds, barriers) stays an exact rect.
+ * Collision shape following what is drawn. Parked cars are drawn with the
+ * nearest vehicle's sprite (tinted, scaled to the obstacle size), so once
+ * that sprite has loaded they collide as its alpha-silhouette polygon;
+ * until then the vector fallback is drawn and the chamfered octagon is
+ * used. Both variants are prebuilt; shapeOf() picks per sprite readiness.
+ * Cones and tree trunks are circles, everything else (walls, bounds,
+ * barriers) stays an exact rect.
  */
 function withShape(r) {
-  if (r.type === 'car') return { ...r, shape: 'car' };
+  if (r.type === 'car') {
+    const vehicleId = nearestVehicleId(r.hw * 2, r.hh * 2);
+    preloadCarSprite(vehicleId);
+    const pts = silhouettePoints(vehicleId, r.hw * 2, r.hh * 2);
+    return {
+      ...r, shape: 'car', vehicleId,
+      poly: pts ? { ...r, shape: 'poly', points: pts, radius: polygonRadius(pts) } : null,
+    };
+  }
   if (r.type === 'cone') return { ...r, shape: 'circle', circle: Math.min(r.hw, r.hh) * 0.88 };
   if (r.type === 'tree') return { ...r, shape: 'circle', circle: Math.min(r.hw, r.hh) };
   return r;
+}
+
+/** The obstacle variant matching what's currently drawn for it. */
+function shapeOf(o) {
+  return o.poly && isCarSpriteReady(o.vehicleId) ? o.poly : o;
 }
 
 // Parking sensor rays in body-local coordinates (x forward, y right).
@@ -142,7 +163,11 @@ export class Game {
     const trunks = scenario.scenery
       .filter((s) => s.type === 'tree')
       .map((t) => ({ type: 'tree', x: t.x, y: t.y, w: TRUNK, h: TRUNK }));
-    const all = [...scenario.obstacles, ...walls, ...trunks].map((o, i) => ({ ...withShape(toRect(o)), idx: i }));
+    const all = [...scenario.obstacles, ...walls, ...trunks].map((o, i) => {
+      const shaped = { ...withShape(toRect(o)), idx: i };
+      if (shaped.poly) shaped.poly.idx = i;
+      return shaped;
+    });
     // Curbs and kerbed islands can be driven over (a wheel thuds on each curb it crosses).
     this.obstacles = all.filter((o) => !DRIVABLE.has(o.type));
     // Each curb stone's raised side (local ±y) faces away from the map centre: that's the sidewalk.
@@ -279,8 +304,8 @@ export class Game {
       const ds = this.v * dt;
       const next = advance(this.pose, ds, this.steer);
       const hitsAt = (pose) => {
-        const b = bodyRect(pose);
-        return this.obstacles.filter((o) => shapesOverlap(b, o));
+        const b = bodyRect(pose, isCarSpriteReady(CAR.id));
+        return this.obstacles.map(shapeOf).filter((o) => shapesOverlap(b, o));
       };
       const hits = hitsAt(next);
       if (hits.length) {
@@ -304,7 +329,7 @@ export class Game {
           this.moveDir = md;
           this.pose = advance(this.pose, ds * lo, this.steer);
         }
-        const body = bodyRect(advance(this.pose, ds * (hi - lo), this.steer));
+        const body = bodyRect(advance(this.pose, ds * (hi - lo), this.steer), isCarSpriteReady(CAR.id));
         const dir = Math.sign(this.v);
         const newCrash = this.blockedDir !== dir;
         if (newCrash) this.crashes++;
@@ -456,7 +481,7 @@ export class Game {
       for (const [lx, ly, a] of rays) {
         const ox = body.x + lx * c - ly * s, oy = body.y + lx * s + ly * c;
         const dx = Math.cos(body.angle + a), dy = Math.sin(body.angle + a);
-        for (const o of near) best = Math.min(best, rayRect(ox, oy, dx, dy, o, SENSOR_RANGE));
+        for (const o of near) best = Math.min(best, rayShape(ox, oy, dx, dy, shapeOf(o), SENSOR_RANGE));
       }
       return best;
     };

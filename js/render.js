@@ -1,5 +1,5 @@
 // Canvas drawing. After applyCamera() the context works in world metres.
-import { CAR, currentVehicle, DEFAULT_VEHICLE_ID, getVehicle, VEHICLES } from './car.js';
+import { CAR, currentVehicle, DEFAULT_VEHICLE_ID, getVehicle, spriteDrawSize, VEHICLES } from './car.js';
 
 // ---------------------------------------------------------------- camera
 
@@ -470,6 +470,25 @@ export function preloadCarSprite(id) {
   return e;
 }
 
+/**
+ * Is vehicle `id`'s sprite loaded (i.e. what drawCar will actually paint)?
+ * Collision uses the silhouette polygon only then; before that the vector
+ * fallback is drawn and the chamfered octagon matches it better.
+ */
+export function isCarSpriteReady(id) {
+  return !!spriteCache.get(id)?.ready;
+}
+
+/** Test hook: pretend a sprite has loaded (node has no Image). */
+export function setCarSpriteReadyForTest(id, ready = true) {
+  let e = spriteCache.get(id);
+  if (!e) {
+    e = { img: null, ready: false, failed: false, plain: null, tinted: new Map() };
+    spriteCache.set(id, e);
+  }
+  e.ready = ready;
+}
+
 /** Nearest selectable vehicle by size (for parked cars, which have no model). */
 export function nearestVehicleId(length, width) {
   let best = VEHICLES[0], bestScore = Infinity;
@@ -545,7 +564,8 @@ function drawSpriteCar(ctx, o, l, w) {
   if (!spr) return false;
   const hl = l / 2, hw = w / 2;
   const frac = getVehicle(id)?.spriteBodyFrac || SPRITE_BODY_FRAC;
-  const drawW = w / frac, drawL = l;
+  // Shared with the collision silhouette (car.js) so they cannot drift.
+  const { drawW, drawL } = spriteDrawSize(l, w, frac);
   ctx.save();
   ctx.translate(o.x, o.y);
   ctx.rotate(o.angle);
