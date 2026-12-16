@@ -99,7 +99,7 @@ export const VEHICLES = [
   { id: 'lexuslm', label: 'MPV', ref: '雷克萨斯 LM', bodyType: 'mpv',
     length: 5.125, width: 1.890, wheelbase: 3.000, rearOverhang: 1.10, track: 1.62,
     maxSteerDeg: 33, tireLen: 0.68, tireWid: 0.235,
-    spriteBodyFrac: 0.87,
+    spriteBodyFrac: 0.82,
     style: { cabR: -0.92, cabF: 0.58, roofR: -0.84, roofF: 0.38, rearCorner: 0.10, nose: 0.50,
       frontW: 0.95, rearW: 0.99, noseTip: 0.58, glassIn: 0.13, roofIn: 0.22, sunroof: 'dual',
       head: 'split', tail: 'lmbar', grille: 'spindle', mirror: 'suv', fin: true, exhaust: 'hidden',
