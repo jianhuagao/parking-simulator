@@ -2,26 +2,28 @@
 
 A top-down car parking trainer that runs in the browser. You steer a white hatchback (about the size of a Ford Focus) into parallel, perpendicular and diagonal bays, and through busy car parks. It works with a keyboard on desktop and with on-screen controls on phones. It is a fully static site with no build step and no dependencies.
 
-**▶ Play online: https://potocpav.github.io/parking-simulator/**
+**▶ Play online: https://jianhuagao.github.io/parking-simulator/**
+
+Forked from [potocpav/parking-simulator](https://github.com/potocpav/parking-simulator); this fork adds a **custom level editor** — build your own levels with cones, barriers, walls, parked cars and trees, save them in your browser, and export/import them as JSON. Start at [Custom levels](https://jianhuagao.github.io/parking-simulator/#/custom).
 
 Every scenario has its own URL, so you can send a link straight to one:
 
 | Group | Level | Par | Link |
 |---|---|---|---|
-| Diagonal parking | Diagonal 45° | 0 | https://potocpav.github.io/parking-simulator/#/play/diagonal-45 |
-| | Diagonal 60°, reverse | 1 | https://potocpav.github.io/parking-simulator/#/play/diagonal-60-reverse |
-| Turning around | Turn around (empty street) | 0 | https://potocpav.github.io/parking-simulator/#/play/turn-around-empty |
-| | Two-point turn | 2 | https://potocpav.github.io/parking-simulator/#/play/two-point-turn |
-| | Multi-point turn | 4 | https://potocpav.github.io/parking-simulator/#/play/multi-point-turn |
-| Perpendicular parking | Nose-in bay | 0 | https://potocpav.github.io/parking-simulator/#/play/perpendicular-forward |
-| | Reverse into a bay | 1 | https://potocpav.github.io/parking-simulator/#/play/perpendicular-reverse |
-| Parallel parking | Forward parallel | 0 | https://potocpav.github.io/parking-simulator/#/play/parallel-forward |
-| | Parallel parking | 1 | https://potocpav.github.io/parking-simulator/#/play/parallel-easy |
-| | Tight parallel | 2 | https://potocpav.github.io/parking-simulator/#/play/parallel-tight |
-| Parking lot | Parking lot | 2 | https://potocpav.github.io/parking-simulator/#/play/parking-lot-easy |
-| | Busy parking lot | 3 | https://potocpav.github.io/parking-simulator/#/play/parking-lot-hard |
+| Diagonal parking | Diagonal 45° | 0 | https://jianhuagao.github.io/parking-simulator/#/play/diagonal-45 |
+| | Diagonal 60°, reverse | 1 | https://jianhuagao.github.io/parking-simulator/#/play/diagonal-60-reverse |
+| Turning around | Turn around (empty street) | 0 | https://jianhuagao.github.io/parking-simulator/#/play/turn-around-empty |
+| | Two-point turn | 2 | https://jianhuagao.github.io/parking-simulator/#/play/two-point-turn |
+| | Multi-point turn | 4 | https://jianhuagao.github.io/parking-simulator/#/play/multi-point-turn |
+| Perpendicular parking | Nose-in bay | 0 | https://jianhuagao.github.io/parking-simulator/#/play/perpendicular-forward |
+| | Reverse into a bay | 1 | https://jianhuagao.github.io/parking-simulator/#/play/perpendicular-reverse |
+| Parallel parking | Forward parallel | 0 | https://jianhuagao.github.io/parking-simulator/#/play/parallel-forward |
+| | Parallel parking | 1 | https://jianhuagao.github.io/parking-simulator/#/play/parallel-easy |
+| | Tight parallel | 2 | https://jianhuagao.github.io/parking-simulator/#/play/parallel-tight |
+| Parking lot | Parking lot | 2 | https://jianhuagao.github.io/parking-simulator/#/play/parking-lot-easy |
+| | Busy parking lot | 3 | https://jianhuagao.github.io/parking-simulator/#/play/parking-lot-hard |
 
-Groups have their own links too, for example https://potocpav.github.io/parking-simulator/#/group/parallel.
+Groups have their own links too, for example https://jianhuagao.github.io/parking-simulator/#/group/parallel.
 
 ## Controls
 
@@ -134,9 +136,9 @@ npm test        # = node --test tests/*.test.js
 
 ## Deploy to GitHub Pages
 
-1. Push this repo to `github.com/potocpav/parking-simulator`.
+1. Push this repo to `github.com/jianhuagao/parking-simulator`.
 2. Go to **Settings → Pages → Build and deployment**, choose **Deploy from a branch**, branch `main`, folder `/ (root)`.
-3. The site appears at https://potocpav.github.io/parking-simulator/ after a minute or so.
+3. The site appears at https://jianhuagao.github.io/parking-simulator/ after a minute or so.
 
 All paths are relative and routing uses the URL hash (`#/play/<id>`), so the site needs no 404 handling. `.nojekyll` makes Pages serve the files as they are.
 
