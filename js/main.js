@@ -1,7 +1,7 @@
 // Boot, hash routing and DOM glue.
 //   #/                  scenario groups (+ custom levels section)
 //   #/group/<groupId>   the levels of one group
-//   #/play/<scenarioId> a level (built-in id or custom-<id>)
+//   #/play/<scenarioId> a level (built-in id, sample-<id> or custom-<id>)
 //   #/custom            main menu, scrolled to custom levels
 //   #/editor/new        new custom level in the editor
 //   #/editor/<id>       edit a custom level
@@ -16,6 +16,7 @@ import {
   upsertCustomLevel, validateLevel,
 } from './custom.js';
 import { mountEditor } from './editor.js';
+import { SAMPLE_LEVELS, getSampleLevel } from './samples.js';
 import { renderPreview } from './render.js';
 import { bodyRect, centerToRear } from './car.js';
 import * as storage from './storage.js';
@@ -27,6 +28,7 @@ const els = {
   gameView: $('#game-view'),
   editorView: $('#editor-view'),
   customList: $('#custom-list'),
+  sampleList: $('#sample-list'),
   customSummary: $('#custom-summary'),
   customStatus: $('#custom-status'),
   importOverlay: $('#import-overlay'),
@@ -116,15 +118,70 @@ function customScenario(id) {
   customScenarioCache.set(id, { updatedAt: level.updatedAt, scenario });
   return scenario;
 }
-/** Built-in scenario or a custom level converted to one; null if unknown. */
+const sampleScenarioCache = new Map();
+function sampleScenario(id) {
+  const level = getSampleLevel(id);
+  if (!level) return null;
+  if (!sampleScenarioCache.has(id)) {
+    sampleScenarioCache.set(id, { ...levelToScenario(level), sample: true });
+  }
+  return sampleScenarioCache.get(id);
+}
+/** Built-in scenario, a sample level, or a custom level converted to one; null if unknown. */
 function findScenario(id) {
-  return getScenario(id) || customScenario(id);
+  return getScenario(id) || sampleScenario(id) || customScenario(id);
 }
 const isCustom = (s) => !!s?.custom;
+const isSample = (s) => !!s?.sample;
+function nextSample(id) {
+  const i = SAMPLE_LEVELS.findIndex((l) => l.id === id);
+  return i >= 0 && i + 1 < SAMPLE_LEVELS.length ? SAMPLE_LEVELS[i + 1] : null;
+}
 
 function customStatus(text, kind = '') {
   els.customStatus.textContent = text;
   els.customStatus.className = `custom-status ${kind}`;
+}
+
+function renderSampleList(progress) {
+  els.sampleList.innerHTML = '';
+  for (const level of SAMPLE_LEVELS) {
+    const scenario = sampleScenario(level.id);
+    const best = progress[level.id];
+    const card = document.createElement('article');
+    card.className = 'custom-card sample';
+    card.innerHTML = `
+      <div class="thumb"><canvas></canvas></div>
+      <div class="card-body">
+        <div class="card-head"><h3></h3><span class="diff">Sample</span></div>
+        <p></p>
+        <div class="custom-meta"></div>
+        <div class="best"></div>
+        <div class="custom-actions">
+          <button class="btn small primary" data-sa="play">▶ Play</button>
+          <button class="btn small" data-sa="copy">Copy to my levels</button>
+        </div>
+      </div>`;
+    card.querySelector('h3').textContent = level.name;
+    card.querySelector('p').textContent = level.description || 'Sample level';
+    card.querySelector('.custom-meta').textContent =
+      `${level.items.length} props · par ${level.par} · ${level.map.w}×${level.map.h} m`;
+    card.querySelector('.best').textContent = best ? formatBest(best, level.par) : 'Not completed yet';
+    card.querySelectorAll('[data-sa]').forEach((btn) => btn.addEventListener('click', () => {
+      if (btn.dataset.sa === 'play') nav(`#/play/${level.id}`);
+      else {
+        const copy = upsertCustomLevel(cloneLevel(level));
+        if (!copy) { customStatus('Copy failed — browser storage may be full.', 'error'); return; }
+        customStatus(`Copied “${level.name}” to your levels as “${copy.name}” — edit it below.`, 'ok');
+        showMenu(null, { scrollCustom: true });
+      }
+    }));
+    els.sampleList.appendChild(card);
+    requestAnimationFrame(() => {
+      const b = bodyRect(centerToRear(scenario.start));
+      renderPreview(card.querySelector('canvas'), scenario, { x: b.x, y: b.y, angle: b.angle });
+    });
+  }
 }
 
 function renderCustomList(progress) {
@@ -295,7 +352,7 @@ const groupHash = () => {
 const blurAfter = (fn) => (e) => { e.currentTarget.blur(); fn(); };
 $('#btn-menu').addEventListener('click', blurAfter(() => nav(groupHash())));
 $('#btn-edit').addEventListener('click', blurAfter(() => {
-  if (isCustom(current)) nav(`#/editor/${current.customId}`);
+  if (isCustom(current) && !isSample(current)) nav(`#/editor/${current.customId}`);
 }));
 $('#btn-reset').addEventListener('click', blurAfter(() => restart()));
 $('#btn-sound').addEventListener('click', blurAfter(() => {
@@ -327,6 +384,11 @@ if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
 $('#success-restart').addEventListener('click', blurAfter(() => restart()));
 $('#success-menu').addEventListener('click', blurAfter(() => nav(groupHash())));
 $('#success-next').addEventListener('click', blurAfter(() => {
+  if (isSample(current)) {
+    const n = nextSample(current.id);
+    nav(n ? `#/play/${n.id}` : '#/custom');
+    return;
+  }
   if (isCustom(current)) { nav(`#/editor/${current.customId}`); return; }
   const n = current && nextScenario(current.id);
   if (n) nav(`#/play/${n.id}`);
@@ -378,7 +440,12 @@ function showSuccess(result) {
   $('#success-newbest').hidden = !(isNewBest && previous);
   $('#success-first').hidden = !!previous;
   const next = $('#success-next');
-  if (isCustom(current)) {
+  if (isSample(current)) {
+    const n = nextSample(current.id);
+    next.disabled = false;
+    next.textContent = n ? 'Next sample →' : 'Custom levels';
+    $('#success-menu').textContent = 'Custom levels';
+  } else if (isCustom(current)) {
     next.disabled = false;
     next.textContent = '✎ Back to editor';
     $('#success-menu').textContent = 'Custom levels';
@@ -444,6 +511,7 @@ function showMenu(group = null, { scrollCustom = false } = {}) {
   }
   els.groupOverlay.hidden = !group;
   document.body.classList.toggle('modal-open', !!group);
+  renderSampleList(progress);
   renderCustomList(progress);
   if (scrollCustom) {
     requestAnimationFrame(() => $('#custom-section').scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -475,7 +543,7 @@ function showGame(id) {
   current = s;
   els.menuView.hidden = true;
   els.gameView.hidden = false;
-  $('#btn-edit').hidden = !isCustom(s);
+  $('#btn-edit').hidden = !isCustom(s) || isSample(s);
   els.successOverlay.hidden = true;
   els.options.hidden = true;
   els.groupOverlay.hidden = true;
@@ -539,6 +607,7 @@ function chainFor(hash) {
   const p = hash.match(/^#\/play\/([\w-]+)/), g = hash.match(/^#\/group\/([\w-]+)/);
   const ed = hash.match(/^#\/editor\/([\w-]+)/);
   if (p && getScenario(p[1])) return ['#/', `#/group/${getScenario(p[1]).group}`, `#/play/${p[1]}`];
+  if (p && sampleScenario(p[1])) return ['#/', '#/custom', `#/play/${p[1]}`];
   if (p && customScenario(p[1])) return ['#/', `#/editor/${p[1]}`, `#/play/${p[1]}`];
   if (ed) return ['#/', `#/editor/${ed[1]}`];
   if (g && getGroup(g[1])) return ['#/', `#/group/${g[1]}`];

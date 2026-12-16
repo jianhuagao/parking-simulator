@@ -27,6 +27,8 @@ import {
   upsertCustomLevel,
   validateLevel,
 } from '../js/custom.js';
+import { SAMPLE_LEVELS, getSampleLevel } from '../js/samples.js';
+import { drawGround } from '../js/render.js';
 
 const D2R = Math.PI / 180;
 
@@ -372,4 +374,62 @@ test('draft save, load and clear', () => {
 
 test('downloadLevel is a no-op outside a browser', () => {
   assert.equal(downloadLevel(newCustomLevel()), false);
+});
+
+test('built-in sample levels are valid, unique and playable', () => {
+  assert.equal(SAMPLE_LEVELS.length, 3);
+  const ids = SAMPLE_LEVELS.map((l) => l.id);
+  assert.equal(new Set(ids).size, ids.length, 'sample ids are unique');
+  for (const level of SAMPLE_LEVELS) {
+    assert.match(level.id, /^sample-/, level.id);
+    assert.equal(getSampleLevel(level.id), level);
+    assert.deepEqual(validateLevel(level), { errors: [], warnings: [] }, level.id);
+    assert.equal(sanitizeLevel(level).ok, true, level.id);
+    const itemIds = level.items.map((i) => i.id);
+    assert.equal(new Set(itemIds).size, itemIds.length, `${level.id} item ids unique`);
+    const scenario = levelToScenario(level);
+    assert.equal(scenario.id, level.id);
+    assert.equal(scenario.custom, true);
+    assert.equal(scenario.title, level.name);
+    assert.deepEqual(scenario.bounds, { x: 0, y: 0, w: level.map.w, h: level.map.h });
+    assert.equal(scenario.targets.length, 1);
+  }
+  assert.equal(getSampleLevel('sample-nope'), null);
+  assert.equal(getSampleLevel('custom-nope'), null);
+});
+
+test('drawGround paints the perimeter wall only for custom levels', () => {
+  const fakeCtx = () => {
+    const calls = [];
+    return {
+      calls,
+      fillStyle: '', strokeStyle: '', lineWidth: 1,
+      fillRect: (...a) => calls.push(['fillRect', ...a]),
+      strokeRect: (...a) => calls.push(['strokeRect', ...a]),
+    };
+  };
+  const bounds = { x: 0, y: 0, w: 34, h: 22 };
+
+  // Built-in scenario: exactly the old behaviour, one background fill.
+  const plain = fakeCtx();
+  drawGround(plain, { bounds, bg: '#474b52' });
+  assert.deepEqual(plain.calls, [['fillRect', -200, -200, 434, 422]]);
+
+  // Custom level: same background, then the wall ring outside the bounds.
+  const custom = fakeCtx();
+  drawGround(custom, { bounds, bg: '#474b52', custom: true });
+  assert.deepEqual(custom.calls[0], ['fillRect', -200, -200, 434, 422]);
+  assert.ok(custom.calls.length > 20, 'wall base, rails and posts are drawn');
+  // Nothing of the wall intrudes into the drivable area: every wall rect is
+  // either a ring stroke around the bounds or a fill touching the outside.
+  for (const [kind, x, y, w, h] of custom.calls.slice(1)) {
+    if (kind === 'fillRect') {
+      const inside = x >= 0 && y >= 0 && x + w <= bounds.w && y + h <= bounds.h;
+      assert.equal(inside, false, `wall fill inside map: ${[x, y, w, h]}`);
+    } else {
+      // Ring strokes surround the bounds; post outlines sit outside them.
+      const inside = x >= 0 && y >= 0 && x + w <= bounds.w && y + h <= bounds.h;
+      assert.equal(inside, false, `wall stroke inside map: ${[x, y, w, h]}`);
+    }
+  }
 });

@@ -6,7 +6,7 @@ import {
   levelToScenario, loadDraft, makeItem, saveDraft, serializeExport,
   upsertCustomLevel, validateLevel,
 } from './custom.js';
-import { applyCamera, drawCar, drawObstacles, drawScenery, drawTargets, fitCamera } from './render.js';
+import { applyCamera, drawBoundaryWall, drawCar, drawObstacles, drawScenery, drawTargets, fitCamera } from './render.js';
 import { pointInRect } from './collision.js';
 import { CAR } from './car.js';
 
@@ -252,6 +252,8 @@ export function mountEditor(root, opts) {
       ctx.strokeStyle = y % 5 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.06)';
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(level.map.w, y); ctx.stroke();
     }
+    // Same perimeter wall the player sees in game, just outside the map edge.
+    drawBoundaryWall(ctx, { x: 0, y: 0, w: level.map.w, h: level.map.h });
     drawScenery(ctx, sc, 'ground');
     drawTargets(ctx, sc.targets, {}, 0);
     drawObstacles(ctx, sc);
@@ -286,9 +288,9 @@ export function mountEditor(root, opts) {
       else if (selected.kind === 'target') drawSelectionBox(o, o.w, o.h, o.angle);
       else drawSelectionBox(o, o.w, o.h, o.angle);
     }
-    // map border
-    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-    ctx.lineWidth = 2.5 / cam.ppm;
+    // Exact map edge, on top of the wall's inner face.
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.5 / cam.ppm;
     ctx.strokeRect(0, 0, level.map.w, level.map.h);
   }
 

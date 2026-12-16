@@ -56,6 +56,8 @@ Your progress stays in your browser's `localStorage`. For each level it keeps yo
 
 The main menu has a **Custom levels** section where you can build your own parking challenge, play-test it, and share it as a JSON file.
 
+Three **sample levels** are built in at the top of that section — no import needed. Play them as they are (best results are recorded), or **Copy to my levels** to get an editable copy in your own list; the samples themselves can't be edited or deleted. In custom and sample levels the edge of the map is a visible perimeter wall with guard rails, so you can see where the drivable area ends; driving into it counts as a crash, like hitting any other wall.
+
 - **＋ New level** opens the editor (`#/editor/new`, then `#/editor/<id>`). Pick a prop from the palette and tap/click the map to place it; drag props to move them, use the ⟳ handle, the rotate buttons/slider, or `[` / `]` to rotate, and the property panel to set exact position, angle, size and colour. Zoom with the buttons, mouse wheel or pinch; drag empty ground (or use the Pan tool) to move the view. `Delete` removes the selected prop, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redoes, `Esc` cancels, arrow keys nudge.
 - The level panel sets the name, description, par (target reversals), map size and ground colour. A **Checks** list flags problems live — for example the start or target overlapping a solid prop, or a target too small for the car. Play-testing is blocked while there are ✕ errors; saving asks first and lets you keep a work in progress.
 - **Save** stores the level in your browser's `localStorage` (key `parksim.v1.customLevels`), so it survives reloads. While editing, changes are also autosaved as a draft; reopening the editor restores the draft and offers to discard it. Saved levels appear in the Custom levels list with Play / Edit / Duplicate / Export / Delete. Finishing a custom level records your best result just like a built-in one, and the success dialog leads back to the editor or the custom list. The ✎ Edit button in the game top bar jumps straight back into the editor.
@@ -159,6 +161,7 @@ js/storage.js     localStorage (best results, settings)
 js/scenarios.js   scenario definitions
 js/custom.js      custom level model: schema, validation, import/export, storage
 js/editor.js      custom level editor (canvas, palette, property panel)
+js/samples.js     built-in sample custom levels
 tests/            node:test unit tests
 ```
 

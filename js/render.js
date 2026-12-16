@@ -172,6 +172,72 @@ export function drawGround(ctx, scenario) {
   const b = scenario.bounds;
   ctx.fillStyle = scenario.bg;
   ctx.fillRect(b.x - 200, b.y - 200, b.w + 400, b.h + 400);
+  // Custom levels get a visible perimeter wall so the (solid) map edge can be
+  // seen before it is hit. Built-in scenarios are drawn exactly as before.
+  if (scenario.custom) drawBoundaryWall(ctx, b);
+}
+
+/**
+ * Static perimeter wall for custom levels: a concrete base ring just outside
+ * `bounds` (inner face flush with the map edge, so no drivable space is lost)
+ * with two metal guard rails and posts roughly every 2 m. Purely visual —
+ * collision still comes from the invisible bound walls in game.js.
+ */
+export function drawBoundaryWall(ctx, b) {
+  const t = 0.45; // base thickness (m), all of it outside the bounds
+  const x0 = b.x - t, y0 = b.y - t, x1 = b.x + b.w + t, y1 = b.y + b.h + t;
+  // Soft shadow cast outward onto the ground beyond the wall.
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(x0 + 0.07, y1, x1 - x0, 0.16);
+  ctx.fillRect(x1, y0 + 0.07, 0.16, y1 - y0);
+  // Concrete base: top/bottom span the corners, sides fill between them.
+  ctx.fillStyle = '#8d9299';
+  ctx.fillRect(x0, y0, x1 - x0, t);
+  ctx.fillRect(x0, b.y + b.h, x1 - x0, t);
+  ctx.fillRect(x0, b.y, t, b.h);
+  ctx.fillRect(b.x + b.w, b.y, t, b.h);
+  // Sunlit inner face and dark outer edge, so the wall reads as raised.
+  ctx.strokeStyle = '#d9dde2';
+  ctx.lineWidth = 0.07;
+  ctx.strokeRect(b.x - 0.035, b.y - 0.035, b.w + 0.07, b.h + 0.07);
+  ctx.strokeStyle = '#4c5258';
+  ctx.lineWidth = 0.06;
+  ctx.strokeRect(x0 + 0.03, y0 + 0.03, x1 - x0 - 0.06, y1 - y0 - 0.06);
+  // Two guard rails running along the base (dark outline under bright metal).
+  for (const [off, wdt, color] of [
+    [0.15, 0.11, '#565e66'], [0.15, 0.07, '#d3dae1'],
+    [0.31, 0.09, '#565e66'], [0.31, 0.055, '#b9c2cb'],
+  ]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = wdt;
+    ctx.strokeRect(b.x - off, b.y - off, b.w + 2 * off, b.h + 2 * off);
+  }
+  // Posts on the wall centreline, evenly spaced at roughly 2 m, corners bigger.
+  const mid = t / 2;
+  const post = (x, y, size) => {
+    ctx.fillStyle = '#5b636c';
+    ctx.fillRect(x - size / 2, y - size / 2, size, size);
+    ctx.strokeStyle = '#2f353b';
+    ctx.lineWidth = 0.035;
+    ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+    ctx.fillStyle = '#98a2ab';
+    ctx.fillRect(x - size / 2, y - size / 2, size, size * 0.32);
+  };
+  const nx = Math.max(1, Math.round(b.w / 2)), ny = Math.max(1, Math.round(b.h / 2));
+  for (let i = 1; i < nx; i++) {
+    const x = b.x + (b.w * i) / nx;
+    post(x, b.y - mid, 0.18);
+    post(x, b.y + b.h + mid, 0.18);
+  }
+  for (let i = 1; i < ny; i++) {
+    const y = b.y + (b.h * i) / ny;
+    post(b.x - mid, y, 0.18);
+    post(b.x + b.w + mid, y, 0.18);
+  }
+  for (const [x, y] of [[b.x - mid, b.y - mid], [b.x + b.w + mid, b.y - mid],
+                        [b.x - mid, b.y + b.h + mid], [b.x + b.w + mid, b.y + b.h + mid]]) {
+    post(x, y, 0.26);
+  }
 }
 
 // ---------------------------------------------------------------- obstacles

@@ -340,6 +340,10 @@ body.modal-open { overflow: hidden; }
 .custom-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .custom-actions .btn { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .custom-actions .btn.danger { color: #ff8a80; }
+.custom-subhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 18px 0 10px; }
+.custom-subhead h3 { margin: 0; font-size: 17px; }
+.custom-card.sample { border-color: #3d4a5c; }
+.custom-card.sample .diff { color: var(--warn); background: rgba(255,183,77,.13); }
 .import-dialog { width: min(560px, 100%); }
 .import-body { padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .import-paste-label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 14px; }
