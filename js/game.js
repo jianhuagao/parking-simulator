@@ -1,6 +1,6 @@
 // Game state, fixed-timestep simulation and world rendering.
 import { CAR, advance, bodyRect, centerToRear, currentVehicle, predictPath, wheelPositions, wrapAngle } from './car.js';
-import { contactPoint, corners, pointInRect, rayRect, rectsOverlap } from './collision.js';
+import { contactPoint, corners, pointInRect, rayRect, shapesOverlap } from './collision.js';
 import {
   applyCamera, drawCar, drawCrashMarkers, drawGround, drawObstacles, drawPaths, drawScar, drawScars, lightPositions, buildLayer, drawLayer,
   drawScenery, drawSensorArcs, drawTargets, followZoom, SENSOR_RANGE, spriteVersion,
@@ -47,6 +47,18 @@ function breakLights(r, x, y, set) {
 }
 
 const toRect = (o) => ({ x: o.x, y: o.y, hw: o.w / 2, hh: o.h / 2, angle: o.angle || 0, type: o.type });
+
+/**
+ * Collision shape following what is drawn: parked cars get the chamfered
+ * octagon (sprite corners are transparent), cones and tree trunks are
+ * circles, everything else (walls, bounds, barriers) stays an exact rect.
+ */
+function withShape(r) {
+  if (r.type === 'car') return { ...r, shape: 'car' };
+  if (r.type === 'cone') return { ...r, shape: 'circle', circle: Math.min(r.hw, r.hh) * 0.88 };
+  if (r.type === 'tree') return { ...r, shape: 'circle', circle: Math.min(r.hw, r.hh) };
+  return r;
+}
 
 // Parking sensor rays in body-local coordinates (x forward, y right).
 function sensorRays() {
@@ -130,7 +142,7 @@ export class Game {
     const trunks = scenario.scenery
       .filter((s) => s.type === 'tree')
       .map((t) => ({ type: 'tree', x: t.x, y: t.y, w: TRUNK, h: TRUNK }));
-    const all = [...scenario.obstacles, ...walls, ...trunks].map((o, i) => ({ ...toRect(o), idx: i }));
+    const all = [...scenario.obstacles, ...walls, ...trunks].map((o, i) => ({ ...withShape(toRect(o)), idx: i }));
     // Curbs and kerbed islands can be driven over (a wheel thuds on each curb it crosses).
     this.obstacles = all.filter((o) => !DRIVABLE.has(o.type));
     // Each curb stone's raised side (local ±y) faces away from the map centre: that's the sidewalk.
@@ -266,9 +278,33 @@ export class Game {
     if (this.v !== 0) {
       const ds = this.v * dt;
       const next = advance(this.pose, ds, this.steer);
-      const body = bodyRect(next);
-      const hits = this.obstacles.filter((o) => rectsOverlap(body, o));
+      const hitsAt = (pose) => {
+        const b = bodyRect(pose);
+        return this.obstacles.filter((o) => shapesOverlap(b, o));
+      };
+      const hits = hitsAt(next);
       if (hits.length) {
+        // Advance to (just before) the contact point instead of discarding
+        // the whole frame, so the car stops touching the obstacle rather
+        // than a step short of it. Binary-search the largest fraction of
+        // this frame's travel that is still collision-free; 8 iterations
+        // leave a sub-millimetre gap even at full speed. Holding the pedal
+        // afterwards re-collides each frame but blockedDir (below) keeps
+        // it from counting as a new crash, and the search can only creep
+        // asymptotically up to the contact point, never through it.
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 8; i++) {
+          const mid = (lo + hi) / 2;
+          if (hitsAt(advance(this.pose, ds * mid, this.steer)).length) hi = mid;
+          else lo = mid;
+        }
+        if (lo > 0) {
+          const md = Math.sign(ds);
+          if (this.moveDir && md !== this.moveDir) this.reversals++;
+          this.moveDir = md;
+          this.pose = advance(this.pose, ds * lo, this.steer);
+        }
+        const body = bodyRect(advance(this.pose, ds * (hi - lo), this.steer));
         const dir = Math.sign(this.v);
         const newCrash = this.blockedDir !== dir;
         if (newCrash) this.crashes++;

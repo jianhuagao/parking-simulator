@@ -436,11 +436,13 @@ export function drawScar(ctx, o, sc) {
 // assets/cars/<vehicle-id>.webp, nose pointing up). drawCar uses the sprite
 // when it has loaded and falls back to the vector drawing below otherwise
 // (still loading, load failed, or no DOM — e.g. node tests).
-// The sprite bounding box includes the mirrors; the body itself is about
-// SPRITE_BODY_FRAC of the image width, so the image is drawn a little wider
-// than the collision width and exactly as long as the car.
+// The sprite bounding box includes the mirrors; the body itself is a
+// measured fraction of the image width (each vehicle's spriteBodyFrac in
+// car.js), so the image is drawn a little wider than the collision width
+// and exactly as long as the car — the drawn body then matches the
+// collision width instead of sitting a few cm inside it.
 
-export const SPRITE_BODY_FRAC = 0.90;
+export const SPRITE_BODY_FRAC = 0.87; // fallback if a vehicle has no measurement
 export function carSpriteUrl(id) { return `assets/cars/${id}.webp`; }
 
 const spriteCache = new Map(); // id -> { img, ready, failed, plain, tinted: Map }
@@ -542,7 +544,8 @@ function drawSpriteCar(ctx, o, l, w) {
   const spr = spriteFor(id, o.vehicle ? null : o.color);
   if (!spr) return false;
   const hl = l / 2, hw = w / 2;
-  const drawW = w / SPRITE_BODY_FRAC, drawL = l;
+  const frac = getVehicle(id)?.spriteBodyFrac || SPRITE_BODY_FRAC;
+  const drawW = w / frac, drawL = l;
   ctx.save();
   ctx.translate(o.x, o.y);
   ctx.rotate(o.angle);
