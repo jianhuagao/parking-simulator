@@ -491,9 +491,21 @@ export function validateLevel(level) {
     if (mapOk && !cornersInsideMap(targetRect, map)) {
       errors.push('The target space extends outside the map.');
     }
-    const parkedRect = toRect(target.x, target.y, CAR.length, CAR.width, target.heading);
-    if (!corners(parkedRect).every(([x, y]) => pointInRect(x, y, targetRect, EPS))) {
+    // Bay rule: the tail must reach the back line and both sides stay inside
+    // the lines, but the nose may stick out of the front line — so a bay
+    // shorter than the car is fine, only a bay narrower than the car is not.
+    const hr = target.heading * D2R;
+    const ux = Math.cos(hr), uy = Math.sin(hr); // heading (nose) direction
+    const along = corners(targetRect).map(([x, y]) => (x - target.x) * ux + (y - target.y) * uy);
+    const across = corners(targetRect).map(([x, y]) => -(x - target.x) * uy + (y - target.y) * ux);
+    const depth = Math.max(...along) - Math.min(...along);
+    const bayWidth = Math.max(...across) - Math.min(...across);
+    if (bayWidth < CAR.width - EPS) {
+      errors.push('The target space is too narrow for the car at the required heading.');
+    } else if (depth < 1.0) {
       errors.push('The target space is too small for the car at the required heading.');
+    } else if (depth < CAR.length) {
+      warnings.push('The target space is shorter than your car — the nose will stick out of the bay.');
     }
     for (const item of solidItems) {
       if (rectsOverlap(targetRect, itemRect(item))) {
@@ -575,6 +587,9 @@ export function levelToScenario(level) {
       headings: [(target.heading || 0) * D2R],
       tol: 10,
       requireStop: true,
+      // Bay rule: tail to the back line, sides inside, nose may stick out.
+      // The deep direction is behind the car, opposite the required heading.
+      parkDeep: ((target.heading || 0) + 180) * D2R,
     }],
     obstacles,
     scenery,

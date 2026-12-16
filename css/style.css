@@ -451,3 +451,50 @@ body.modal-open { overflow: hidden; }
   .ed-head-btns .ed-btn { min-height: 38px; padding: 0 10px; font-size: 13px; }
   .ed-hint { display: none; }
 }
+
+/* ============================== VEHICLE PICKER ============================== */
+.vehicle-track {
+  display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity;
+  padding: 4px 2px 14px; scrollbar-width: thin; scrollbar-color: #3a414d transparent;
+  overscroll-behavior-x: contain;
+}
+.vehicle-card {
+  flex: 0 0 168px; scroll-snap-align: start; text-align: left; cursor: pointer;
+  background: var(--card); border: 2px solid #2d3440; border-radius: var(--radius);
+  padding: 10px 12px 12px; color: inherit; font: inherit;
+  transition: transform .15s, border-color .15s, box-shadow .15s;
+}
+.vehicle-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.vehicle-card.selected {
+  border-color: var(--accent); background: var(--card-hi);
+  box-shadow: 0 8px 24px rgba(0,0,0,.45), inset 0 0 0 1px var(--accent);
+}
+.vehicle-card .v-sprite {
+  display: block; margin: 0 auto; width: auto; max-width: 100%;
+  object-fit: contain; transform: rotate(90deg); transform-origin: center;
+  /* sprite nose points up; rotate to point right like the old canvas art.
+     The layout box keeps the unrotated size, so reserve the card's 64px band: */
+  margin-top: -14px; margin-bottom: -14px;
+}
+.vehicle-card .v-label { font-weight: 700; font-size: 15px; margin-top: 6px; }
+.vehicle-card .v-ref { color: var(--muted); font-size: 12.5px; min-height: 1.3em; }
+.vehicle-card .v-dims { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 4px; line-height: 1.5; }
+.vehicle-card.selected .v-label::after { content: ' ✓'; color: var(--accent); }
+@media (max-width: 640px) {
+  .vehicle-card { flex-basis: 148px; }
+}
+
+/* HUD front-wheel angle indicator */
+#hud-steer { display: inline-flex; align-items: center; }
+.steer-track {
+  position: relative; display: inline-block; width: 64px; height: 6px;
+  border-radius: 3px; background: rgba(255,255,255,0.18);
+}
+.steer-track::before {
+  content: ''; position: absolute; left: 50%; top: -3px; width: 2px; height: 12px;
+  margin-left: -1px; background: rgba(255,255,255,0.45); border-radius: 1px;
+}
+#steer-needle {
+  position: absolute; left: 50%; top: -4px; width: 5px; height: 14px;
+  margin-left: -2.5px; border-radius: 2px; background: var(--accent, #4fc3f7);
+}

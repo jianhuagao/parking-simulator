@@ -1,5 +1,5 @@
 // Canvas drawing. After applyCamera() the context works in world metres.
-import { CAR } from './car.js';
+import { CAR, currentVehicle, DEFAULT_VEHICLE_ID, getVehicle, VEHICLES } from './car.js';
 
 // ---------------------------------------------------------------- camera
 
@@ -430,6 +430,145 @@ export function drawScar(ctx, o, sc) {
 
 // ---------------------------------------------------------------- car
 
+// ---------------------------------------------------------------- car sprites
+//
+// Photorealistic top-down sprites (AI-generated, transparent WebP in
+// assets/cars/<vehicle-id>.webp, nose pointing up). drawCar uses the sprite
+// when it has loaded and falls back to the vector drawing below otherwise
+// (still loading, load failed, or no DOM — e.g. node tests).
+// The sprite bounding box includes the mirrors; the body itself is about
+// SPRITE_BODY_FRAC of the image width, so the image is drawn a little wider
+// than the collision width and exactly as long as the car.
+
+export const SPRITE_BODY_FRAC = 0.90;
+export function carSpriteUrl(id) { return `assets/cars/${id}.webp`; }
+
+const spriteCache = new Map(); // id -> { img, ready, failed, plain, tinted: Map }
+const spriteListeners = new Set();
+let spriteVer = 0;
+/** Bumped every time a sprite finishes loading (static-layer cache key). */
+export function spriteVersion() { return spriteVer; }
+/** cb(id) after each sprite load; returns an unsubscribe function. */
+export function onCarSpriteLoad(cb) { spriteListeners.add(cb); return () => spriteListeners.delete(cb); }
+
+/** Start loading a vehicle's sprite (no-op if already loading/loaded). */
+export function preloadCarSprite(id) {
+  if (typeof Image === 'undefined' || !getVehicle(id)) return null;
+  let e = spriteCache.get(id);
+  if (e) return e;
+  e = { img: new Image(), ready: false, failed: false, plain: null, tinted: new Map() };
+  spriteCache.set(id, e);
+  e.img.onload = () => {
+    e.ready = true;
+    spriteVer++;
+    for (const cb of spriteListeners) { try { cb(id); } catch { /* listener's problem */ } }
+  };
+  e.img.onerror = () => { e.failed = true; };
+  e.img.src = carSpriteUrl(id);
+  return e;
+}
+
+/** Nearest selectable vehicle by size (for parked cars, which have no model). */
+export function nearestVehicleId(length, width) {
+  let best = VEHICLES[0], bestScore = Infinity;
+  for (const v of VEHICLES) {
+    const score = Math.abs(v.length - length) + Math.abs(v.width - width);
+    if (score < bestScore) { bestScore = score; best = v; }
+  }
+  return best.id;
+}
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+/** Sprite recolored to `color` (multiply over the white paint, alpha kept). */
+function tintedSprite(img, color) {
+  const c = makeCanvas(img.naturalWidth, img.naturalHeight);
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+  x.globalCompositeOperation = 'multiply';
+  x.fillStyle = shade(color, 0.18); // sprites aren't pure white; lift a touch
+  x.fillRect(0, 0, c.width, c.height);
+  x.globalCompositeOperation = 'destination-in';
+  x.drawImage(img, 0, 0);
+  return c;
+}
+
+/**
+ * Sprite (or tinted sprite) pre-composited with a soft drop shadow, so the
+ * per-frame draw is a single drawImage (no shadowBlur). Returns
+ * { canvas, padX, padY } with pads as fractions of the sprite size.
+ */
+function shadowedSprite(src) {
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  const pad = Math.round(w * 0.09);
+  const c = makeCanvas(w + pad * 2, h + pad * 2);
+  const x = c.getContext('2d');
+  // Silhouette for the shadow.
+  const sil = makeCanvas(w, h);
+  const sx = sil.getContext('2d');
+  sx.drawImage(src, 0, 0);
+  sx.globalCompositeOperation = 'source-in';
+  sx.fillStyle = 'rgba(0,0,0,0.38)';
+  sx.fillRect(0, 0, w, h);
+  x.save();
+  if ('filter' in x) x.filter = `blur(${Math.max(4, Math.round(w * 0.022))}px)`;
+  x.drawImage(sil, pad + w * 0.02, pad + h * 0.012);
+  x.restore();
+  x.drawImage(src, pad, pad);
+  return { canvas: c, padX: pad / w, padY: pad / h };
+}
+
+function spriteFor(id, color) {
+  const e = preloadCarSprite(id);
+  if (!e || !e.ready || typeof document === 'undefined') return null;
+  const wantTint = color && /^#[0-9a-fA-F]{6}$/.test(color)
+    && color.toLowerCase() !== '#f4f5f7' && color.toLowerCase() !== '#ffffff';
+  if (!wantTint) {
+    if (!e.plain) e.plain = shadowedSprite(e.img);
+    return e.plain;
+  }
+  const key = color.toLowerCase();
+  if (!e.tinted.has(key)) e.tinted.set(key, shadowedSprite(tintedSprite(e.img, key)));
+  return e.tinted.get(key);
+}
+
+/** Draw the sprite car; returns false when the sprite isn't usable yet. */
+function drawSpriteCar(ctx, o, l, w) {
+  const id = o.vehicle ? o.vehicle.id : nearestVehicleId(l, w);
+  const spr = spriteFor(id, o.vehicle ? null : o.color);
+  if (!spr) return false;
+  const hl = l / 2, hw = w / 2;
+  const drawW = w / SPRITE_BODY_FRAC, drawL = l;
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  ctx.rotate(o.angle);
+  // Sprite nose points up (-y in image space); rotate so it points along +x.
+  ctx.save();
+  ctx.rotate(Math.PI / 2);
+  const totalW = drawW * (1 + 2 * spr.padX), totalL = drawL * (1 + 2 * spr.padY);
+  ctx.drawImage(spr.canvas, -totalW / 2, -totalL / 2, totalW, totalL);
+  ctx.restore();
+  // Brake / reverse / broken-lamp cues over the sprite's own lamps.
+  const broken = o.broken || NO_BROKEN;
+  const lamp = (x, y, fill, r = 0.13) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath(); ctx.ellipse(x, y, r * 0.55, r, 0, 0, Math.PI * 2); ctx.fill();
+  };
+  for (const s of [-1, 1]) {
+    if (o.brake && !broken.has(s < 0 ? 'RL' : 'RR')) lamp(-hl + 0.06, s * (hw - 0.28), 'rgba(255,45,45,0.85)');
+    if (o.reverse && !broken.has(s < 0 ? 'RL' : 'RR')) lamp(-hl + 0.06, s * (hw - 0.28), 'rgba(255,255,255,0.9)', 0.10);
+    if (broken.has(s < 0 ? 'FL' : 'FR')) lamp(hl - 0.14, s * (hw - 0.28), 'rgba(25,25,28,0.75)');
+    if (broken.has(s < 0 ? 'RL' : 'RR')) lamp(-hl + 0.06, s * (hw - 0.28), 'rgba(25,25,28,0.75)');
+  }
+  ctx.restore();
+  return true;
+}
+
+
 const NO_BROKEN = new Set();
 
 /** Light centres in a car's body frame (x forward, y right): FL/FR head lights, RL/RR tail lights. */
@@ -442,15 +581,40 @@ export function lightPositions(length, width) {
 }
 
 /**
- * Draw a top-down hatchback centred on (x, y), nose pointing along `angle`.
- * opts: length, width, color, steer (front-wheel angle), brake, reverse, player
+ * Draw a top-down car centred on (x, y), nose pointing along `angle`.
+ * opts: length, width, color, steer (front-wheel angle), brake, reverse,
+ * vehicle (a VEHICLES entry — drawn with that car's own styling: outline,
+ * glasshouse, sunroof, grille, lamp shapes and details modelled on the
+ * reference car). Without `vehicle`, a generic hatchback scaled to
+ * length/width (parked cars), exactly as before.
  */
+// Legacy proportions for parked cars (unchanged from the original drawing).
+const LEGACY_STYLE = {
+  cabR: -0.74, cabF: 0.44, roofR: -0.55, roofF: 0.12, rearCorner: 0.25, nose: 0.75,
+  frontW: 1, rearW: 1, noseTip: 0.46, glassIn: 0.13, roofIn: 0.24, sunroof: 'none',
+  head: 'legacy', tail: 'legacy', grille: 'none', mirror: 'std', fin: false,
+  exhaust: 'none', crease: 0, arch: 0, spokes: 0,
+};
+
 export function drawCar(ctx, o) {
-  const l = o.length || CAR.length, w = o.width || CAR.width;
+  const v0 = o.vehicle || null;
+  const base0 = v0 || getVehicle(DEFAULT_VEHICLE_ID);
+  const l0 = o.length || base0.length, w0 = o.width || base0.width;
+  if (drawSpriteCar(ctx, o, l0, w0)) return;
+  drawCarVector(ctx, o);
+}
+
+function drawCarVector(ctx, o) {
+  const v = o.vehicle || null;
+  const base = v || getVehicle(DEFAULT_VEHICLE_ID);
+  const st = v ? { ...LEGACY_STYLE, ...v.style } : LEGACY_STYLE;
+  const l = o.length || base.length, w = o.width || base.width;
   const hl = l / 2, hw = w / 2;
-  const k = l / CAR.length;
+  const k = v ? 1 : l / base.length;
   const color = o.color || '#f4f5f7';
   const steer = o.steer || 0;
+  const rearX = -hl + base.rearOverhang * k;
+  const frontX = rearX + base.wheelbase * k;
 
   ctx.save();
   ctx.translate(o.x, o.y);
@@ -461,24 +625,36 @@ export function drawCar(ctx, o) {
   roundRectPath(ctx, -hl + 0.06, -hw + 0.12, l, w, 0.35);
   ctx.fill();
 
-  // Tyres (under the body, a little outboard so steered front wheels show)
-  const rearX = -hl + CAR.rearOverhang * k;
-  const frontX = rearX + CAR.wheelbase * k;
+  // Tyres (under the body, a little outboard so steered front wheels show),
+  // with a hint of rim spokes on the outboard face for styled cars.
   const ty = hw - 0.07;
   const tire = (x, y, a) => {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(a);
     ctx.fillStyle = '#151515';
-    roundRectPath(ctx, -CAR.tireLen / 2, -CAR.tireWid / 2, CAR.tireLen, CAR.tireWid, 0.06);
+    roundRectPath(ctx, -base.tireLen * k / 2, -base.tireWid * k / 2, base.tireLen * k, base.tireWid * k, 0.06);
     ctx.fill();
     ctx.strokeStyle = '#4a4a4a';
     ctx.lineWidth = 0.025;
     for (let i = -2; i <= 2; i++) {
       ctx.beginPath();
-      ctx.moveTo(i * 0.11, -CAR.tireWid / 2 + 0.02);
-      ctx.lineTo(i * 0.11, CAR.tireWid / 2 - 0.02);
+      ctx.moveTo(i * 0.11 * k, -base.tireWid * k / 2 + 0.02);
+      ctx.lineTo(i * 0.11 * k, base.tireWid * k / 2 - 0.02);
       ctx.stroke();
+    }
+    if (st.spokes) {
+      const s = Math.sign(y) || 1;
+      ctx.strokeStyle = '#c8ccd2';
+      ctx.lineWidth = 0.03;
+      const n = st.spokes;
+      for (let i = 0; i < n; i++) {
+        const a2 = (i / n) * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(a2) * base.tireLen * 0.32 * k, s * base.tireWid * k / 2);
+        ctx.lineTo(Math.cos(a2) * base.tireLen * 0.32 * k, s * base.tireWid * k / 2);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   };
@@ -487,18 +663,25 @@ export function drawCar(ctx, o) {
   tire(frontX, -ty, steer);
   tire(frontX, ty, steer);
 
-  // Body
-  ctx.beginPath();
-  ctx.moveTo(-hl + 0.25, -hw);
-  ctx.lineTo(hl - 0.75, -hw);
-  ctx.quadraticCurveTo(hl - 0.08, -hw + 0.02, hl - 0.02, -hw + 0.42);
-  ctx.quadraticCurveTo(hl + 0.04, 0, hl - 0.02, hw - 0.42);
-  ctx.quadraticCurveTo(hl - 0.08, hw - 0.02, hl - 0.75, hw);
-  ctx.lineTo(-hl + 0.25, hw);
-  ctx.quadraticCurveTo(-hl, hw, -hl, hw - 0.25);
-  ctx.lineTo(-hl, -hw + 0.25);
-  ctx.quadraticCurveTo(-hl, -hw, -hl + 0.25, -hw);
-  ctx.closePath();
+  // Body outline: rear/front taper and nose shape per car. The widest point
+  // (the collision width) is at the wheel arches; ends tuck in from there.
+  const rc = st.rearCorner, nose = st.nose;
+  const bodyPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-hl + rc, -hw * st.rearW);
+    ctx.quadraticCurveTo(rearX, -hw * (0.99 + 0.01 * st.arch), frontX - 0.2, -hw);
+    ctx.lineTo(hl - nose, -hw * st.frontW);
+    ctx.quadraticCurveTo(hl - 0.10, -hw * st.frontW, hl - 0.02, -hw * st.noseTip);
+    ctx.quadraticCurveTo(hl + 0.03, 0, hl - 0.02, hw * st.noseTip);
+    ctx.quadraticCurveTo(hl - 0.10, hw * st.frontW, hl - nose, hw * st.frontW);
+    ctx.lineTo(frontX - 0.2, hw);
+    ctx.quadraticCurveTo(rearX, hw * (0.99 + 0.01 * st.arch), -hl + rc, hw * st.rearW);
+    ctx.quadraticCurveTo(-hl, hw * st.rearW, -hl, hw * st.rearW - rc);
+    ctx.lineTo(-hl, -hw * st.rearW + rc);
+    ctx.quadraticCurveTo(-hl, -hw * st.rearW, -hl + rc, -hw * st.rearW);
+    ctx.closePath();
+  };
+  bodyPath();
   const g = ctx.createLinearGradient(0, -hw, 0, hw);
   g.addColorStop(0, shade(color, -0.18));
   g.addColorStop(0.25, color);
@@ -510,39 +693,108 @@ export function drawCar(ctx, o) {
   ctx.lineWidth = 0.035;
   ctx.stroke();
 
-  // Mirrors
-  ctx.fillStyle = color;
+  // Wheel-arch lips (SUVs and MINI have pronounced dark arches).
+  if (st.arch > 0) {
+    ctx.strokeStyle = `rgba(30,32,36,${0.35 + 0.45 * st.arch})`;
+    ctx.lineWidth = 0.05 + 0.05 * st.arch;
+    for (const wx of [rearX, frontX]) {
+      for (const s of [-1, 1]) {
+        const r = base.tireLen * 0.60;
+        ctx.beginPath();
+        ctx.moveTo(wx - r, s * (hw - 0.015));
+        ctx.quadraticCurveTo(wx, s * (hw - 0.13), wx + r, s * (hw - 0.015));
+        ctx.stroke();
+      }
+    }
+  }
+
+  // MINI bonnet stripes.
+  if (st.stripes) {
+    ctx.fillStyle = 'rgba(35,38,44,0.85)';
+    for (const s of [-1, 1]) ctx.fillRect(hl * st.cabF + 0.08, s * 0.27 - 0.085, hl - hl * st.cabF - 0.30, 0.17);
+  }
+
+  // Mirrors (round on the MINI, bigger on SUVs/MPV).
+  const cabF = hl * st.cabF, cabR = hl * st.cabR;
+  ctx.fillStyle = st.mirror === 'round' ? '#2c2f36' : color;
   ctx.strokeStyle = shade(color, -0.45);
   ctx.lineWidth = 0.025;
   for (const s of [-1, 1]) {
-    roundRectPath(ctx, hl * 0.26, s > 0 ? hw - 0.02 : -hw - 0.16, 0.16, 0.18, 0.05);
-    ctx.fill();
-    ctx.stroke();
+    if (st.mirror === 'round') {
+      ctx.beginPath();
+      ctx.ellipse(cabF - 0.10, s * (hw + 0.02), 0.10, 0.12, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    } else {
+      const mw = st.mirror === 'suv' ? 0.22 : 0.18;
+      roundRectPath(ctx, cabF - 0.20, s > 0 ? hw - 0.02 : -hw - mw + 0.02, 0.17, mw, 0.05);
+      ctx.fill(); ctx.stroke();
+    }
   }
 
   // Glass house
-  const cabR = -hl * 0.74, cabF = hl * 0.44;
+  const gi = st.glassIn;
   ctx.fillStyle = '#1d2733';
   ctx.beginPath();
-  ctx.moveTo(cabR + 0.15, -hw + 0.13);
-  ctx.lineTo(cabF - 0.1, -hw + 0.17);
-  ctx.quadraticCurveTo(cabF + 0.1, 0, cabF - 0.1, hw - 0.17);
-  ctx.lineTo(cabR + 0.15, hw - 0.13);
-  ctx.quadraticCurveTo(cabR - 0.05, 0, cabR + 0.15, -hw + 0.13);
+  ctx.moveTo(cabR + 0.15, -hw + gi);
+  ctx.lineTo(cabF - 0.10, -hw + gi + 0.04);
+  ctx.quadraticCurveTo(cabF + 0.10, 0, cabF - 0.10, hw - gi - 0.04);
+  ctx.lineTo(cabR + 0.15, hw - gi);
+  ctx.quadraticCurveTo(cabR - 0.05, 0, cabR + 0.15, -hw + gi);
   ctx.closePath();
   ctx.fill();
 
-  // Roof
-  const roofR = -hl * 0.55, roofF = hl * 0.12;
-  const rg = ctx.createLinearGradient(0, -hw, 0, hw);
-  rg.addColorStop(0, shade(color, -0.1));
-  rg.addColorStop(0.5, shade(color, 0.08));
-  rg.addColorStop(1, shade(color, -0.1));
-  ctx.fillStyle = rg;
-  roundRectPath(ctx, roofR, -hw + 0.24, roofF - roofR, w - 0.48, 0.18);
+  // Roof (dark contrast roof on the MINI), sunroof / panoramic / dual panels.
+  const roofR = hl * st.roofR, roofF = hl * st.roofF, ri = st.roofIn;
+  if (st.roofDark) {
+    ctx.fillStyle = '#434953';
+  } else {
+    const rg = ctx.createLinearGradient(0, -hw, 0, hw);
+    rg.addColorStop(0, shade(color, -0.1));
+    rg.addColorStop(0.5, shade(color, 0.08));
+    rg.addColorStop(1, shade(color, -0.1));
+    ctx.fillStyle = rg;
+  }
+  roundRectPath(ctx, roofR, -hw + ri, roofF - roofR, w - 2 * ri, 0.18);
   ctx.fill();
+  if (st.sunroof !== 'none') {
+    ctx.fillStyle = '#141c26';
+    const sw = w - 2 * ri - 0.10;
+    if (st.sunroof === 'small') {
+      roundRectPath(ctx, roofF - 0.92, -sw / 2, 0.80, sw, 0.08); ctx.fill();
+    } else if (st.sunroof === 'pano') {
+      roundRectPath(ctx, roofR + 0.10, -sw / 2, (roofF - roofR) - 0.24, sw, 0.10); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = 0.03;
+      ctx.beginPath();
+      ctx.moveTo((roofR + roofF) / 2, -sw / 2); ctx.lineTo((roofR + roofF) / 2, sw / 2);
+      ctx.stroke();
+    } else if (st.sunroof === 'dual') {
+      // LM: two separate roof panels (front + rear lounge).
+      roundRectPath(ctx, roofF - 0.95, -sw / 2, 0.80, sw, 0.08); ctx.fill();
+      roundRectPath(ctx, roofR + 0.35, -sw / 2, 0.95, sw, 0.08); ctx.fill();
+    }
+  }
+  // Roof rails (SUVs).
+  if (st.rails) {
+    ctx.strokeStyle = 'rgba(70,76,84,0.9)';
+    ctx.lineWidth = 0.055;
+    ctx.lineCap = 'round';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(roofR + 0.12, s * (hw - ri + 0.02));
+      ctx.lineTo(roofF - 0.05, s * (hw - ri + 0.02));
+      ctx.stroke();
+    }
+  }
+  // Shark-fin aerial.
+  if (st.fin) {
+    ctx.fillStyle = shade(color, -0.25);
+    ctx.beginPath();
+    ctx.moveTo(roofR + 0.05, -0.05); ctx.lineTo(roofR + 0.32, 0); ctx.lineTo(roofR + 0.05, 0.05);
+    ctx.closePath(); ctx.fill();
+  }
 
-  // Glass reflections
+  // Glass reflection
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';
   ctx.lineWidth = 0.05;
   ctx.beginPath();
@@ -555,11 +807,139 @@ export function drawCar(ctx, o) {
   for (const s of [-1, 1]) {
     ctx.beginPath();
     ctx.moveTo(cabF + 0.05, s * (hw - 0.4));
-    ctx.quadraticCurveTo(hl - 0.5, s * (hw - 0.35), hl - 0.25, s * (hw - 0.3));
+    ctx.quadraticCurveTo(hl - nose * 0.65, s * (hw - 0.35), hl - 0.25, s * (hw - 0.3));
     ctx.stroke();
   }
 
-  // Lights. A broken one (o.broken has 'FL' | 'FR' | 'RL' | 'RR') is dark, cracked and never lit.
+  // Waistline crease + door handles + chrome window line (Maybach).
+  if (st.crease > 0) {
+    ctx.strokeStyle = shade(color, -0.28);
+    ctx.lineWidth = 0.022;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(frontX + 0.25, s * (hw - 0.06));
+      ctx.quadraticCurveTo((frontX + rearX) / 2, s * (hw - 0.06 - 0.10 * st.crease), rearX - 0.35, s * (hw - 0.10));
+      ctx.stroke();
+      // handles: front + rear door (rear door sits further back on long cars)
+      ctx.strokeStyle = shade(color, -0.4);
+      ctx.lineWidth = 0.045;
+      for (const hx of [cabF - 0.55, cabR + 0.75]) {
+        ctx.beginPath();
+        ctx.moveTo(hx, s * (hw - 0.09)); ctx.lineTo(hx + 0.22, s * (hw - 0.09));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = shade(color, -0.28);
+      ctx.lineWidth = 0.022;
+    }
+  }
+  if (st.chromeLine) {
+    ctx.strokeStyle = 'rgba(200,205,212,0.95)';
+    ctx.lineWidth = 0.035;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cabF - 0.05, s * (hw - gi - 0.03));
+      ctx.lineTo(cabR + 0.35, s * (hw - gi - 0.03));
+      ctx.stroke();
+    }
+  }
+  // LM sliding-door rail along the rear flank.
+  if (st.slidingRail) {
+    ctx.strokeStyle = 'rgba(40,44,50,0.8)';
+    ctx.lineWidth = 0.035;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-0.1, s * (hw - 0.05));
+      ctx.lineTo(-hl + 0.45, s * (hw - 0.05));
+      ctx.stroke();
+    }
+  }
+
+  drawGrille(ctx, st.grille, hl, hw);
+  drawLamps(ctx, o, st, hl, hw);
+
+  // Exhaust tips.
+  if (st.exhaust !== 'none' && st.exhaust !== 'hidden') {
+    ctx.fillStyle = '#3a3e44';
+    const tips = st.exhaust === 'dual' ? [-hw + 0.28, hw - 0.28]
+      : st.exhaust === 'center' ? [-0.09, 0.09] : [hw - 0.28];
+    for (const ty2 of tips) ctx.fillRect(-hl - 0.03, ty2 - 0.055, 0.09, 0.11);
+  }
+
+  ctx.restore();
+}
+
+/** Front grille / nose panel hint, per reference car. Drawn at the nose tip. */
+function drawGrille(ctx, kind, hl, hw) {
+  if (!kind || kind === 'none') return;
+  const x = hl - 0.03;
+  ctx.save();
+  ctx.fillStyle = '#22262d';
+  ctx.strokeStyle = 'rgba(190,196,204,0.9)';
+  ctx.lineWidth = 0.025;
+  const panel = (halfW, depth = 0.16) => {
+    ctx.beginPath();
+    ctx.moveTo(x - depth, -halfW);
+    ctx.quadraticCurveTo(x + 0.06, 0, x - depth, halfW);
+    ctx.quadraticCurveTo(x - depth - 0.05, 0, x - depth, -halfW);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  };
+  if (kind === 'kidney' || kind === 'kidneyBig') {
+    // BMW twin kidneys (bigger on the X5), with vertical slats.
+    const kw = kind === 'kidneyBig' ? 0.30 : 0.24, kd = kind === 'kidneyBig' ? 0.24 : 0.19;
+    for (const s of [-1, 1]) {
+      roundRectPath(ctx, x - kd, s > 0 ? 0.035 : -kw - 0.035, kd, kw, 0.07);
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(190,196,204,0.55)';
+      for (let i = 1; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x - kd + (kd * i) / 4, s > 0 ? 0.06 : -kw - 0.01);
+        ctx.lineTo(x - kd + (kd * i) / 4, s > 0 ? kw + 0.01 : -0.06);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(190,196,204,0.9)';
+    }
+  } else if (kind === 'spindle') {
+    panel(0.54, 0.30); // LM huge spindle grille
+    ctx.strokeStyle = 'rgba(190,196,204,0.6)';
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath(); ctx.moveTo(x - 0.24, i * 0.18); ctx.lineTo(x - 0.02, i * 0.10); ctx.stroke();
+    }
+  } else if (kind === 'maybach') {
+    panel(0.42, 0.26);
+    ctx.strokeStyle = 'rgba(210,215,222,0.95)'; // fine vertical chrome slats
+    ctx.lineWidth = 0.02;
+    for (let i = -4; i <= 4; i++) {
+      ctx.beginPath(); ctx.moveTo(x - 0.26, i * 0.085); ctx.lineTo(x - 0.03, i * 0.085); ctx.stroke();
+    }
+  } else if (kind === 'volvo') {
+    panel(0.40, 0.22);
+    ctx.strokeStyle = 'rgba(210,215,222,0.95)'; // diagonal slash
+    ctx.lineWidth = 0.045;
+    ctx.beginPath(); ctx.moveTo(x - 0.20, -0.30); ctx.lineTo(x - 0.04, 0.30); ctx.stroke();
+  } else if (kind === 'vmotion') {
+    panel(0.44, 0.24);
+    ctx.strokeStyle = 'rgba(210,215,222,0.95)'; // Nissan V-motion chrome V
+    ctx.lineWidth = 0.05;
+    ctx.beginPath();
+    ctx.moveTo(x - 0.24, -0.38); ctx.lineTo(x - 0.02, 0); ctx.lineTo(x - 0.24, 0.38);
+    ctx.stroke();
+  } else if (kind === 'gls') {
+    panel(0.46, 0.24);
+    ctx.strokeStyle = 'rgba(210,215,222,0.9)'; // two horizontal louvres
+    ctx.lineWidth = 0.05;
+    for (const dy of [-0.16, 0.16]) {
+      ctx.beginPath(); ctx.moveTo(x - 0.24, dy); ctx.lineTo(x - 0.02, dy); ctx.stroke();
+    }
+  } else if (kind === 'mini') {
+    panel(0.36, 0.20);
+  } else { // trapezoid (default hatch)
+    panel(0.38, 0.21);
+  }
+  ctx.restore();
+}
+
+/** Head/tail lamp shapes per reference car, with broken/brake/reverse states. */
+function drawLamps(ctx, o, st, hl, hw) {
   const broken = o.broken || NO_BROKEN;
   const crack = (x, y, r) => {
     ctx.strokeStyle = 'rgba(210,210,210,0.75)';
@@ -570,42 +950,168 @@ export function drawCar(ctx, o) {
     ctx.moveTo(x + r * 0.2, y - r * 0.2); ctx.lineTo(x + r, y - r * 0.5);
     ctx.stroke();
   };
+  const headFill = (isBroken) => (isBroken ? '#2f3133' : '#fff3cf');
+  const tailFill = (isBroken) => (isBroken ? '#3a2222' : o.brake ? '#ff3b3b' : '#a51d1d');
 
-  // Head lights
+  // ---- head lights
   for (const s of [-1, 1]) {
     const isBroken = broken.has(s < 0 ? 'FL' : 'FR');
-    const lx = hl - 0.17, ly = s * (hw - 0.3);
-    ctx.fillStyle = isBroken ? '#2f3133' : '#fff8d6';
+    const lx = hl - 0.20, ly = s * (hw - 0.30);
+    ctx.fillStyle = headFill(isBroken);
     ctx.strokeStyle = 'rgba(0,0,0,0.5)';
     ctx.lineWidth = 0.02;
-    ctx.beginPath();
-    ctx.ellipse(lx, ly, 0.08, 0.2, s * 0.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    switch (st.head) {
+      case 'round': { // MINI big round lamps with chrome ring
+        ctx.beginPath(); ctx.arc(hl - 0.24, s * (hw - 0.34), 0.20, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (!isBroken) {
+          ctx.strokeStyle = 'rgba(210,215,222,0.95)'; ctx.lineWidth = 0.045;
+          ctx.beginPath(); ctx.arc(hl - 0.24, s * (hw - 0.34), 0.155, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = '#dfe6ee';
+          ctx.beginPath(); ctx.arc(hl - 0.24, s * (hw - 0.34), 0.07, 0, Math.PI * 2); ctx.fill();
+        }
+        break;
+      }
+      case 'thor': { // Volvo Thor's-hammer DRL: horizontal bar + vertical drop
+        ctx.beginPath();
+        ctx.moveTo(hl - 0.34, s * (hw - 0.52));
+        ctx.lineTo(hl - 0.10, s * (hw - 0.40));
+        ctx.lineTo(hl - 0.10, s * (hw - 0.20));
+        ctx.lineTo(hl - 0.20, s * (hw - 0.20));
+        ctx.lineTo(hl - 0.20, s * (hw - 0.34));
+        ctx.lineTo(hl - 0.34, s * (hw - 0.42));
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        break;
+      }
+      case 'angel': { // BMW twin corona rings in a swept housing
+        ctx.beginPath();
+        ctx.ellipse(lx - 0.07, ly, 0.13, 0.25, s * 0.30, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (!isBroken) {
+          ctx.strokeStyle = 'rgba(180,220,255,0.95)'; ctx.lineWidth = 0.035;
+          for (const dy of [-0.11, 0.11]) {
+            ctx.beginPath(); ctx.arc(lx - 0.07, ly + s * dy, 0.070, 0, Math.PI * 2); ctx.stroke();
+          }
+        }
+        break;
+      }
+      case 'triangle': { // Maybach/S-class triangular lamp with brow
+        ctx.beginPath();
+        ctx.moveTo(hl - 0.40, s * (hw - 0.52));
+        ctx.lineTo(hl - 0.10, s * (hw - 0.40));
+        ctx.lineTo(hl - 0.18, s * (hw - 0.16));
+        ctx.lineTo(hl - 0.33, s * (hw - 0.30));
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        break;
+      }
+      case 'doublebar': { // GLS twin horizontal DRL bars
+        for (const dx of [0, -0.13]) {
+          roundRectPath(ctx, hl - 0.22 + dx, s > 0 ? hw - 0.56 : -hw + 0.16, 0.09, 0.40, 0.04);
+          ctx.fill(); ctx.stroke();
+        }
+        break;
+      }
+      case 'split': { // LM split lamps: upper DRL blade + lower cluster
+        roundRectPath(ctx, hl - 0.30, s > 0 ? hw - 0.58 : -hw + 0.14, 0.08, 0.44, 0.035);
+        ctx.fill(); ctx.stroke();
+        roundRectPath(ctx, hl - 0.16, s > 0 ? hw - 0.52 : -hw + 0.20, 0.10, 0.32, 0.04);
+        ctx.fill(); ctx.stroke();
+        break;
+      }
+      case 'boomerang': { // Sylphy boomerang DRL sweeping back
+        ctx.beginPath();
+        ctx.moveTo(hl - 0.55, s * (hw - 0.10));
+        ctx.quadraticCurveTo(hl - 0.18, s * (hw - 0.18), hl - 0.08, s * (hw - 0.42));
+        ctx.lineTo(hl - 0.22, s * (hw - 0.50));
+        ctx.quadraticCurveTo(hl - 0.30, s * (hw - 0.30), hl - 0.60, s * (hw - 0.24));
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        break;
+      }
+      default: { // swept / legacy ellipse
+        ctx.beginPath();
+        ctx.ellipse(lx + 0.03, ly, 0.08, 0.20, s * 0.35, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      }
+    }
     if (isBroken) crack(lx, ly, 0.07);
   }
 
-  // Tail lights
+  // ---- tail lights
+  const bar = (x, halfW, thick = 0.11) => {
+    ctx.fillRect(x, -halfW, thick, halfW * 2);
+  };
   for (const s of [-1, 1]) {
-    if (broken.has(s < 0 ? 'RL' : 'RR')) {
-      ctx.fillStyle = '#3a2222';
-      roundRectPath(ctx, -hl + 0.02, s > 0 ? hw - 0.5 : -hw + 0.1, 0.12, 0.4, 0.04);
-      ctx.fill();
-      crack(-hl + 0.08, s * (hw - 0.3), 0.08);
-      continue; // no brake glow, no reversing light on this side
+    const isBroken = broken.has(s < 0 ? 'RL' : 'RR');
+    ctx.fillStyle = tailFill(isBroken);
+    const y0 = s > 0 ? hw - 0.52 : -hw + 0.10;
+    switch (st.tail) {
+      case 'mini': // upright rounded-rectangle lamps at the corners
+        roundRectPath(ctx, -hl + 0.03, s > 0 ? hw - 0.46 : -hw + 0.08, 0.16, 0.38, 0.09);
+        ctx.fill();
+        if (!isBroken) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 0.03;
+          ctx.beginPath();
+          ctx.moveTo(-hl + 0.11, s * (hw - 0.27) - 0.10); ctx.lineTo(-hl + 0.11, s * (hw - 0.27) + 0.10);
+          ctx.stroke();
+        }
+        break;
+      case 'axe': // XC60 tall vertical blade wrapping the corner
+        roundRectPath(ctx, -hl + 0.02, s > 0 ? hw - 0.48 : -hw + 0.06, 0.15, 0.42, 0.05);
+        ctx.fill();
+        ctx.fillRect(-hl + 0.02, s > 0 ? hw - 0.13 : -hw + 0.03, 0.60, 0.10);
+        break;
+      case 'cshape': // S60 C-shaped lamp
+        ctx.beginPath();
+        ctx.arc(-hl + 0.30, s * (hw - 0.32), 0.20, s > 0 ? Math.PI * 0.55 : Math.PI * 1.45,
+          s > 0 ? Math.PI * 1.75 : Math.PI * 0.25, s < 0);
+        ctx.lineWidth = 0.11; ctx.strokeStyle = tailFill(isBroken); ctx.stroke();
+        break;
+      case 'boomerang':
+        ctx.beginPath();
+        ctx.moveTo(-hl + 0.50, s * (hw - 0.08));
+        ctx.quadraticCurveTo(-hl + 0.18, s * (hw - 0.13), -hl + 0.07, s * (hw - 0.40));
+        ctx.lineTo(-hl + 0.18, s * (hw - 0.46));
+        ctx.quadraticCurveTo(-hl + 0.26, s * (hw - 0.25), -hl + 0.54, s * (hw - 0.19));
+        ctx.closePath(); ctx.fill();
+        break;
+      case 'bmwl': // 530Li slim L lamps
+      case 'bmwx': // X5 wider 3D-look lamps
+        roundRectPath(ctx, -hl + 0.03, y0, 0.13, st.tail === 'bmwx' ? 0.50 : 0.44, 0.05);
+        ctx.fill();
+        ctx.fillRect(-hl + 0.03, s > 0 ? hw - 0.16 : -hw + 0.08, 0.42, 0.08);
+        break;
+      case 'wrap': // Focus wrap-around lamps climbing the rear pillars
+        roundRectPath(ctx, -hl + 0.02, y0, 0.13, 0.42, 0.05);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-hl + 0.06, s * (hw - 0.12));
+        ctx.lineTo(-hl + 0.55, s * (hw - 0.10));
+        ctx.lineTo(-hl + 0.55, s * (hw - 0.20));
+        ctx.lineTo(-hl + 0.10, s * (hw - 0.24));
+        ctx.closePath(); ctx.fill();
+        break;
+      default: // legacy block
+        roundRectPath(ctx, -hl + 0.02, s > 0 ? hw - 0.50 : -hw + 0.10, 0.12, 0.40, 0.04);
+        ctx.fill();
     }
-    ctx.fillStyle = o.brake ? '#ff3b3b' : '#9e1c1c';
-    roundRectPath(ctx, -hl + 0.02, s > 0 ? hw - 0.5 : -hw + 0.1, 0.12, 0.4, 0.04);
-    ctx.fill();
-    if (o.brake) {
+    if (isBroken) crack(-hl + 0.08, s * (hw - 0.30), 0.08);
+    if (!isBroken && o.brake && st.tail !== 'fullbar' && st.tail !== 'lmbar' && st.tail !== 'glsbar') {
       ctx.fillStyle = 'rgba(255,40,40,0.28)';
       ctx.beginPath();
-      ctx.arc(-hl - 0.05, s * (hw - 0.3), 0.45, 0, Math.PI * 2);
+      ctx.arc(-hl - 0.05, s * (hw - 0.30), 0.45, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (o.reverse) {
+    if (o.reverse && !isBroken) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-hl + 0.02, s * (hw - 0.62) - 0.06, 0.1, 0.12);
+      ctx.fillRect(-hl + 0.02, s * (hw - 0.62) - 0.06, 0.10, 0.12);
+    }
+  }
+  // Full-width light bars (Maybach / LM / GLS), drawn once across the tail.
+  if (st.tail === 'fullbar' || st.tail === 'lmbar' || st.tail === 'glsbar') {
+    const anyBroken = broken.has('RL') && broken.has('RR');
+    ctx.fillStyle = tailFill(anyBroken);
+    bar(-hl + 0.03, hw - 0.14, st.tail === 'glsbar' ? 0.14 : 0.11);
+    if (o.brake && !anyBroken) {
+      ctx.fillStyle = 'rgba(255,40,40,0.25)';
+      ctx.fillRect(-hl - 0.28, -hw + 0.14, 0.28, (hw - 0.14) * 2);
     }
   }
   if (o.reverse && !(broken.has('RL') && broken.has('RR'))) {
@@ -617,8 +1123,6 @@ export function drawCar(ctx, o) {
     ctx.arc(-hl, 0, 1.6, Math.PI / 2, Math.PI * 1.5);
     ctx.fill();
   }
-
-  ctx.restore();
 }
 
 // ---------------------------------------------------------------- targets / overlays
@@ -764,6 +1268,6 @@ export function renderPreview(canvas, scenario, startBody) {
   drawScenery(ctx, scenario, 'ground');
   drawTargets(ctx, scenario.targets);
   drawObstacles(ctx, scenario);
-  drawCar(ctx, { ...startBody, color: '#f4f5f7' });
+  drawCar(ctx, { ...startBody, color: '#f4f5f7', vehicle: currentVehicle() });
   drawScenery(ctx, scenario, 'top');
 }

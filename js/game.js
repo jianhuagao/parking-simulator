@@ -1,9 +1,9 @@
 // Game state, fixed-timestep simulation and world rendering.
-import { CAR, advance, bodyRect, centerToRear, predictPath, wheelPositions, wrapAngle } from './car.js';
+import { CAR, advance, bodyRect, centerToRear, currentVehicle, predictPath, wheelPositions, wrapAngle } from './car.js';
 import { contactPoint, corners, pointInRect, rayRect, rectsOverlap } from './collision.js';
 import {
   applyCamera, drawCar, drawCrashMarkers, drawGround, drawObstacles, drawPaths, drawScar, drawScars, lightPositions, buildLayer, drawLayer,
-  drawScenery, drawSensorArcs, drawTargets, followZoom, SENSOR_RANGE,
+  drawScenery, drawSensorArcs, drawTargets, followZoom, SENSOR_RANGE, spriteVersion,
 } from './render.js';
 
 const DT = 1 / 60;
@@ -61,7 +61,46 @@ function sensorRays() {
   const rear = front.map((z) => z.map(mirror));
   return { front, rear };
 }
-const RAYS = sensorRays();
+let raysCache = { id: null, rays: null };
+function rays() {
+  if (raysCache.id !== CAR.id) raysCache = { id: CAR.id, rays: sensorRays() };
+  return raysCache.rays;
+}
+
+/** How close the deep end of the car must get to a bay's back line (metres). */
+export const BAY_TAIL_TOLERANCE = 0.6;
+
+/**
+ * Is the car body correctly placed in target `spec` (rect `t`)?
+ *
+ * Plain targets (parallel gaps, turn-around box, EXIT): the whole car inside.
+ *
+ * Bay targets (`spec.parkDeep`, the direction from the aisle into the bay):
+ * both sides inside the bay lines and the deep end of the car within
+ * BAY_TAIL_TOLERANCE of the back line without crossing it; the outer end may
+ * stick out of the bay, so a car longer than the bay can still park. When the
+ * car noses in (heading along parkDeep) being fully inside also counts, as
+ * before; when it reverses in, the tail must actually reach the back line.
+ */
+export function targetInside(body, theta, spec, t) {
+  const cs = corners(body);
+  const fullyInside = cs.every(([x, y]) => pointInRect(x, y, t));
+  if (spec.parkDeep === undefined || spec.parkDeep === null) return fullyInside;
+  const ux = Math.cos(spec.parkDeep), uy = Math.sin(spec.parkDeep); // into the bay
+  const proj = (pts) => pts.map(([x, y]) => [(x - t.x) * ux + (y - t.y) * uy, -(x - t.x) * uy + (y - t.y) * ux]);
+  const bay = proj(corners(t));
+  const car = proj(cs);
+  const backLine = Math.max(...bay.map((p) => p[0]));
+  const sideLo = Math.min(...bay.map((p) => p[1]));
+  const sideHi = Math.max(...bay.map((p) => p[1]));
+  const deepEnd = Math.max(...car.map((p) => p[0]));
+  const eps = 1e-6;
+  const bayOk = deepEnd <= backLine + eps
+    && deepEnd >= backLine - BAY_TAIL_TOLERANCE
+    && car.every((p) => p[1] >= sideLo - eps && p[1] <= sideHi + eps);
+  const noseIn = Math.cos(theta - spec.parkDeep) > 0;
+  return noseIn ? (fullyInside || bayOk) : bayOk;
+}
 
 export class Game {
   constructor(canvas, input, hooks = {}) {
@@ -106,6 +145,17 @@ export class Game {
 
   reset() {
     this.pose = centerToRear(this.scenario.start);
+    if (this.scenario.custom) {
+      // A longer vehicle may not fit at the authored start pose (e.g. its tail
+      // past the map edge). Nudge the body just inside the bounds so it does
+      // not spawn overlapping the perimeter wall.
+      const b = this.scenario.bounds;
+      const cs = corners(bodyRect(this.pose));
+      const m = 0.02; // small clearance so the body does not spawn touching the wall
+      const dx = Math.max(b.x + m - Math.min(...cs.map((c) => c[0])), Math.min(0, b.x + b.w - m - Math.max(...cs.map((c) => c[0]))));
+      const dy = Math.max(b.y + m - Math.min(...cs.map((c) => c[1])), Math.min(0, b.y + b.h - m - Math.max(...cs.map((c) => c[1]))));
+      this.pose = { ...this.pose, x: this.pose.x + dx, y: this.pose.y + dy };
+    }
     this.steer = 0;
     this.v = 0;
     this.braking = false;
@@ -326,11 +376,10 @@ export class Game {
 
   checkTargets(dt) {
     const body = bodyRect(this.pose);
-    const cs = corners(body);
     let best = { index: -1, inside: false, ok: false, progress: 0 };
     this.targets.forEach((t, i) => {
       const spec = this.stageSpecs[i];
-      const inside = cs.every(([x, y]) => pointInRect(x, y, t));
+      const inside = targetInside(body, this.pose.theta, spec, t);
       if (!inside) return;
       const tol = (spec.tol * Math.PI) / 180;
       const headingOk = spec.headings.some((h) => Math.abs(wrapAngle(this.pose.theta - h)) <= tol);
@@ -375,7 +424,8 @@ export class Game {
       }
       return best;
     };
-    return { front: RAYS.front.map(zone), rear: RAYS.rear.map(zone) };
+    const r = rays();
+    return { front: r.front.map(zone), rear: r.rear.map(zone) };
   }
 
   // ------------------------------------------------------------ rendering
@@ -445,7 +495,7 @@ export class Game {
     if (this.settings.sensors) drawSensorArcs(ctx, body, this.sensors);
     drawCar(ctx, {
       x: body.x, y: body.y, angle: body.angle,
-      color: '#f4f5f7', steer: this.steer,
+      color: '#f4f5f7', steer: this.steer, vehicle: currentVehicle(),
       brake: this.braking || (this.v === 0 && (this.input.up || this.input.down) && this.blockedDir !== 0),
       reverse: this.v < 0 || (this.v === 0 && this.lastDir < 0 && this.input.down),
       broken: this.brokenLights,
@@ -461,7 +511,7 @@ export class Game {
    * resolution changes, or after a crash changes a parked car.
    */
   staticLayer(pxPerM) {
-    const key = pxPerM.toFixed(2);
+    const key = `${pxPerM.toFixed(2)}:${spriteVersion()}`; // rebuild once sprites arrive
     if (!this.layer || this.layer.key !== key || this.obstaclesDirty) {
       const sc = this.scenario;
       this.layer = buildLayer(sc, pxPerM, (c) => {

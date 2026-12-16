@@ -21,6 +21,15 @@
       </div>
     </header>
 
+    <section class="menu-section" id="vehicle-section">
+      <div class="section-head">
+        <h2>Vehicle</h2>
+        <span id="vehicle-summary" class="summary"></span>
+      </div>
+      <div id="vehicle-track" class="vehicle-track" role="radiogroup" aria-label="Choose your vehicle"></div>
+      <p class="hint">Sizes match the real reference cars. Best results are recorded separately for each vehicle. In a parking bay, get the tail to the back line with both sides inside the lines — the nose may stick out.</p>
+    </section>
+
     <section class="menu-section">
       <div class="section-head">
         <h2>Scenarios</h2>
@@ -100,7 +109,7 @@
         <div><kbd>R</kbd> Restart the scenario.</div>
         <div class="touch-note">On a phone, use the on-screen buttons: steering bottom-left, pedals bottom-right.</div>
       </div>
-      <p class="hint">Park fully inside the dashed box, facing the arrow, and stop. Hold still for a second. Bumping into things stops the car; back away to fix it.</p>
+      <p class="hint">In a parking bay, reverse in until the tail is near the back line with both sides inside the lines (the nose may stick out), facing the arrow, and stop. Parallel gaps and the turn-around box need the whole car inside. Hold still for a second. Bumping into things stops the car; back away to fix it.</p>
       <p class="hint">Every finished level gets a ✓. Finish with no crashes and no more reversals (changes between forward and reverse) than the level's par to earn a ★.</p>
     </section>
     <footer class="site-footer">
@@ -145,6 +154,8 @@
 
 
     <div id="hud">
+      <div class="readout" id="hud-vehicle" title="Current vehicle"></div>
+      <div class="readout" id="hud-steer" title="Front wheel angle"><span class="steer-track"><span id="steer-needle"></span></span></div>
       <div class="readout" title="Frames per second"><span id="hud-fps">–</span> FPS</div>
     </div>
 

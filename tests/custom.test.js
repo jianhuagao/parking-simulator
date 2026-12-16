@@ -255,9 +255,16 @@ test('validateLevel catches unplayable layouts', () => {
   onCone.items.push(makeItem('cone', onCone.start.x, onCone.start.y));
   assert.match(validateLevel(onCone).errors.join(' '), /starting position overlaps a traffic cone/i);
 
-  const smallTarget = newCustomLevel();
-  smallTarget.target = { ...smallTarget.target, w: 3, h: 2 };
-  assert.match(validateLevel(smallTarget).errors.join(' '), /too small/i);
+  // Bay rule: narrower than the car is an error, shorter than the car is not
+  // (the nose may stick out) — it only earns a warning.
+  const narrowTarget = newCustomLevel();
+  narrowTarget.target = { ...narrowTarget.target, w: 5, h: 1.7 };
+  assert.match(validateLevel(narrowTarget).errors.join(' '), /too narrow/i);
+
+  const shortTarget = newCustomLevel();
+  shortTarget.target = { ...shortTarget.target, w: 3, h: 2.6 };
+  assert.deepEqual(validateLevel(shortTarget).errors, []);
+  assert.match(validateLevel(shortTarget).warnings.join(' '), /shorter than your car/i);
 
   const walledTarget = newCustomLevel();
   walledTarget.items.push(makeItem('wall', walledTarget.target.x, walledTarget.target.y));

@@ -6,9 +6,9 @@ import {
   levelToScenario, loadDraft, makeItem, saveDraft, serializeExport,
   upsertCustomLevel, validateLevel,
 } from './custom.js';
-import { applyCamera, drawBoundaryWall, drawCar, drawObstacles, drawScenery, drawTargets, fitCamera } from './render.js';
+import { applyCamera, drawBoundaryWall, drawCar, drawObstacles, drawScenery, drawTargets, fitCamera, onCarSpriteLoad } from './render.js';
 import { pointInRect } from './collision.js';
-import { CAR } from './car.js';
+import { CAR, currentVehicle } from './car.js';
 
 const D2R = Math.PI / 180;
 const TOOLS = [
@@ -259,7 +259,7 @@ export function mountEditor(root, opts) {
     drawObstacles(ctx, sc);
     // start car + direction arrow + label
     const s = level.start, sa = s.angle * D2R;
-    drawCar(ctx, { x: s.x, y: s.y, angle: sa, color: '#f4f5f7' });
+    drawCar(ctx, { x: s.x, y: s.y, angle: sa, color: '#f4f5f7', vehicle: currentVehicle() });
     ctx.save();
     ctx.translate(s.x, s.y); ctx.rotate(sa);
     ctx.strokeStyle = '#66bb6a'; ctx.fillStyle = '#66bb6a'; ctx.lineWidth = 0.14; ctx.lineCap = 'round';
@@ -767,6 +767,7 @@ export function mountEditor(root, opts) {
 
   const ro = new ResizeObserver(() => { if (!cam) fit(); draw(); });
   ro.observe(canvas);
+  const offSprites = onCarSpriteLoad(() => { if (!destroyed) draw(); });
 
   setTool('select');
   syncProps();
@@ -781,6 +782,7 @@ export function mountEditor(root, opts) {
       if (isDirty()) saveDraft(level);
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
+      offSprites();
       root.innerHTML = '';
     },
   };

@@ -6,7 +6,11 @@
 //   bounds: {x, y, w, h}          – world rectangle in metres (edges act as invisible walls)
 //   bg: '#color'                  – ground colour outside drawn scenery
 //   start: {x, y, angle}          – player body-centre pose
-//   targets: [{x, y, w, h, angle, headings: [rad], tol: deg, requireStop?, label?}]
+//   targets: [{x, y, w, h, angle, headings: [rad], tol: deg, requireStop?, label?, parkDeep?}]
+//     parkDeep (rad) marks a parking bay and points from the aisle into the bay: the
+//     deep end of the car must end up within 0.6 m of the bay's back line with both
+//     sides inside the lines; the outer end may stick out (long cars). Targets
+//     without parkDeep (parallel gaps, turn-around box, EXIT) need the whole car inside.
 //   obstacles: [{type: car|curb|wall|island|hedge|post, x, y, w, h, angle, color?}]
 //   scenery: [{type: rect|line|tree|arrow|text, layer?: 'top', ...}]
 // }
@@ -256,6 +260,8 @@ function lotScenario({ id, title, description, difficulty, target, extraEmpty = 
     targets: [{
       x: x0 + (target.index + 0.5) * bw, y: rows[target.row].cy, w: bw, h: depth, angle: 0,
       headings: [target.heading], tol: 7,
+      // Bay: the deep end is away from the aisle (top row north, bottom row south).
+      parkDeep: target.row === 'top' ? -PI / 2 : PI / 2,
     }],
     obstacles,
     scenery,
@@ -329,7 +335,7 @@ function angledScenario({ id, title, description, difficulty, alphaDeg, entry, t
     bounds: { x: 0, y: 0, w: W, h: H },
     bg: C.grass,
     start: { x: 3, y: (topEdge + botEdge) / 2 + 0.6, angle: 0 },
-    targets: [{ x: tb.x, y: tb.y, w: depth, h: bw, angle: tb.angle, headings: [heading], tol: 7 }],
+    targets: [{ x: tb.x, y: tb.y, w: depth, h: bw, angle: tb.angle, headings: [heading], tol: 7, parkDeep: tb.angle }],
     obstacles,
     scenery,
   };
@@ -377,7 +383,7 @@ function parkingLotScenario({ id, title, description, difficulty, pattern, seed 
   const spots = [];
   for (const m of pattern.matchAll(/\.+/g)) {
     const x0 = m.index * bw, x1 = (m.index + m[0].length) * bw;
-    spots.push({ x: (x0 + x1) / 2, y: yBay + depth / 2, w: x1 - x0, h: depth, angle: 0, headings: [PI / 2, -PI / 2], tol: 8 });
+    spots.push({ x: (x0 + x1) / 2, y: yBay + depth / 2, w: x1 - x0, h: depth, angle: 0, headings: [PI / 2, -PI / 2], tol: 8, parkDeep: -PI / 2 });
   }
   // Stage 2: drive back out of the lot, either way round.
   const exit = { x: X0 + 3.6, y: roadY, w: 6, h: lane - 0.3, angle: 0, headings: [0, PI], tol: 25, requireStop: false, label: 'EXIT' };

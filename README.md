@@ -1,6 +1,6 @@
 # Parking Trainer
 
-A top-down car parking trainer that runs in the browser. You steer a white hatchback (about the size of a Ford Focus) into parallel, perpendicular and diagonal bays, and through busy car parks. It works with a keyboard on desktop and with on-screen controls on phones. It is a fully static site with no build step and no dependencies.
+A top-down car parking trainer that runs in the browser. You steer a white car — pick from ten vehicles sized after real reference cars, from a MINI Cooper to a Mercedes-Maybach S-Class — into parallel, perpendicular and diagonal bays, and through busy car parks. It works with a keyboard on desktop and with on-screen controls on phones. It is a fully static site with no build step and no dependencies.
 
 **▶ Play online: https://jianhuagao.github.io/parking-simulator/**
 
@@ -25,6 +25,25 @@ Every scenario has its own URL, so you can send a link straight to one:
 
 Groups have their own links too, for example https://jianhuagao.github.io/parking-simulator/#/group/parallel.
 
+## Vehicles
+
+The main menu's **Vehicle** section lets you pick your car. Length, width and wheelbase match the reference cars (current China-market versions, width without mirrors); steering lock shrinks as cars get bigger, and each body type (hatchback, sedan, SUV, MPV) is drawn with its own top-down proportions. The choice is remembered, applies to every level including custom ones and the editor, and best results are recorded per vehicle.
+
+| Class | Reference | Length × width (mm) | Wheelbase (mm) | Steering lock |
+|---|---|---|---|---|
+| 紧凑两厢 (default) | Ford Focus class | 4380 × 1830 | 2700 | 35° |
+| 小型车 | MINI Cooper 3-door | 3876 × 1744 | 2495 | 38° |
+| A级车 | Nissan Sylphy | 4652 × 1815 | 2712 | 35° |
+| B级车 | Volvo S60 | 4778 × 1850 | 2872 | 35° |
+| C级车 | BMW 530Li | 5175 × 1900 | 3105 | 34° |
+| D级车 | Mercedes-Maybach S-Class | 5469 × 1921 | 3396 | 33° |
+| 中型SUV | Volvo XC60 | 4708 × 1902 | 2865 | 35° |
+| 中大型SUV | BMW X5 (long wheelbase) | 5060 × 2004 | 3105 | 34° |
+| 大型SUV | Mercedes-Benz GLS | 5210 × 2030 | 3135 | 32.5° |
+| MPV | Lexus LM | 5125 × 1890 | 3000 | 33° |
+
+Bigger cars are a real challenge: a Maybach is longer than a standard 5 m bay (the nose sticks out, which the bay rule allows) and barely shorter than the tight parallel gap.
+
 ## Controls
 
 | Action | Keyboard | Touch |
@@ -38,7 +57,7 @@ Groups have their own links too, for example https://jianhuagao.github.io/parkin
 - Speed is capped at parking pace: 18 km/h forward and 13 km/h in reverse. Pressing the opposite pedal brakes first.
 - Curbs, sidewalks and grass islands can be driven over; each wheel thuds as it crosses a curb, but nothing else happens. Walls, parked cars, tree trunks, traffic cones, barriers and the map edges are solid.
 - Bumping into something stops the car and shows a red marker. That direction stays blocked; drive the other way to back out. Parked cars you hit keep scratch marks where you hit them until you reset.
-- To finish, put the car fully inside the dashed box, facing the chevrons, and **hold still for 1 second**. The parking-lot levels have two steps: park in any free spot (anywhere within a wide gap, nose in or reversed, within 8° of perpendicular), then drive back out into the EXIT box. The exit box only needs you to drive into it, either way round.
+- To finish in a **parking bay** (perpendicular, diagonal, parking-lot spots and custom levels), reverse in until the **tail is within 0.6 m of the bay's back line with both sides inside the lines** — the nose may stick out of the front line, so a car longer than the bay can still park. Facing the chevrons, **hold still for 1 second**. Parallel gaps and the turn-around box still need the whole car inside the dashed box. The parking-lot levels have two steps: park in any free spot (anywhere within a wide gap, nose in or reversed, within 8° of perpendicular), then drive back out into the EXIT box. The exit box only needs you to drive into it, either way round.
 
 The camera follows the car and turns with it, so the car always points up the screen. The predicted front-wheel paths (1.5 m ahead and behind, for the current steering) are always shown. The ⚙ menu lets you toggle **parking sensors**, **driven path**, **high resolution** (full screen pixel density; off by default on touch devices, where it costs a lot of frame rate), **pre-rendered scenery** (draws everything static from one cached image; whether that is faster depends on the browser, so compare with the FPS readout), **on-screen controls** (on by default on touch devices) and **sound**.
 
@@ -50,7 +69,7 @@ There is no timer. Each run counts **reversals**, meaning how many times the car
 
 In the main menu, scenarios are grouped by type. Each group is a stacked card with one progress mark per level (○ not done, ✓ completed, ★ perfect). Click a group to open its levels in a pop-up: a two-column grid of level cards, each showing its par (for example "Par: 1 reversal") and your best result. Go back with the ‹ button in its top-left corner, Esc, or a click outside.
 
-Your progress stays in your browser's `localStorage`. For each level it keeps your best result: fewest crashes, then fewest reversals. Results from the earlier time-based version still count as completed. The menu header shows how many levels you've completed, your ★ count, and the total crashes across your best runs.
+Your progress stays in your browser's `localStorage`. Best results are kept **separately for each vehicle**: for each level and car, fewest crashes, then fewest reversals. Results recorded before vehicles existed count as the default hatchback's. Results from the earlier time-based version still count as completed. The menu header shows how many levels you've completed, your ★ count, and the total crashes across your best runs.
 
 ## Custom levels
 
@@ -77,7 +96,7 @@ Two **sample levels** are built in at the top of that section — no import need
 | Curb | 4 × 0.25 m | no | drivable, wheels thud crossing it |
 | Island | 4 × 2 m | no | drivable grass island |
 
-Plus the two special markers: the **start** (where the player car spawns, with a direction arrow) and the **target bay** (park fully inside, facing its heading, hold still for 1 second). A level holds at most 300 props; the map can be 12–80 m wide and 10–60 m tall.
+Plus the two special markers: the **start** (where the player car spawns, with a direction arrow) and the **target bay** (reverse in until the tail is near the back line with both sides inside the lines, facing its heading, hold still for 1 second; the nose may stick out). A level holds at most 300 props; the map can be 12–80 m wide and 10–60 m tall.
 
 ### Level JSON format
 
@@ -151,13 +170,13 @@ index.html        page shell: menu, game view, overlays
 css/style.css     all styling
 js/main.js        boot, hash router, DOM/HUD glue
 js/game.js        simulation loop, collisions, sensors, success detection, world rendering
-js/car.js         car dimensions + kinematic bicycle model + path prediction
+js/car.js         vehicle table (10 selectable cars) + kinematic bicycle model + path prediction
 js/collision.js   oriented-rectangle SAT, contact points, ray casts
 js/render.js      canvas drawing (scenery, cars, targets, overlays, camera)
 js/input.js       keyboard + multi-touch controls
 js/audio.js       synthesised engine, sensor-beep and bump sounds
 js/menu.js        scenario cards with rendered previews
-js/storage.js     localStorage (best results, settings)
+js/storage.js     localStorage (best results per vehicle, settings, selected vehicle)
 js/scenarios.js   scenario definitions
 js/custom.js      custom level model: schema, validation, import/export, storage
 js/editor.js      custom level editor (canvas, palette, property panel)
@@ -176,7 +195,10 @@ Add an entry to the `ALL` list in `js/scenarios.js`, then add its id to a group 
   bounds: { x, y, w, h },         // world rectangle in metres; edges are invisible walls
   bg: '#5f8a43',                  // ground colour
   start: { x, y, angle },         // car body centre; angle in radians, 0 = facing right, +y is down
-  targets: [{ x, y, w, h, angle, headings: [rad], tol: 7, requireStop: true, label }],
+  targets: [{ x, y, w, h, angle, headings: [rad], tol: 7, requireStop: true, label, parkDeep }],
+  // parkDeep (optional, rad): marks a parking bay, pointing from the aisle into
+  // the bay — tail to the back line, sides inside, nose may stick out. Without
+  // it the whole car must be inside the target box.
   stages: [[...targets], [...targets]],  // optional: reach one target of each stage in turn
   stageHints: ['', 'Now drive out…'],    // optional: hint shown when a stage starts
   obstacles: [{ type: 'car' | 'curb' | 'wall' | 'island' | 'hedge' | 'post' | 'cone' | 'barrier', x, y, w, h, angle, color }],

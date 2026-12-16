@@ -17,8 +17,8 @@ import {
 } from './custom.js';
 import { mountEditor } from './editor.js';
 import { SAMPLE_LEVELS, getSampleLevel } from './samples.js';
-import { renderPreview } from './render.js';
-import { bodyRect, centerToRear } from './car.js';
+import { carSpriteUrl, onCarSpriteLoad, preloadCarSprite, renderPreview } from './render.js';
+import { bodyRect, centerToRear, currentVehicle, setVehicle, VEHICLES } from './car.js';
 import * as storage from './storage.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -33,6 +33,8 @@ const els = {
   customStatus: $('#custom-status'),
   importOverlay: $('#import-overlay'),
   track: $('#card-track'),
+  vehicleTrack: $('#vehicle-track'),
+  vehicleSummary: $('#vehicle-summary'),
   summary: $('#progress-summary'),
   resume: $('#resume-btn'),
   groupOverlay: $('#group-overlay'),
@@ -51,6 +53,8 @@ const els = {
   toast: $('#toast'),
 };
 
+setVehicle(storage.loadVehicleId()); // unknown/missing id → default vehicle
+preloadCarSprite(currentVehicle().id);
 const settings = storage.loadSettings();
 const coarse = matchMedia('(pointer: coarse)').matches;
 if (settings.touch === null) settings.touch = coarse;
@@ -105,6 +109,47 @@ window.addEventListener('keydown', (e) => {
   if (!els.importOverlay.hidden) closeImport();
   else if (!els.groupOverlay.hidden) nav('#/');
 });
+
+
+// ------------------------------------------------------------ vehicle picker
+
+function renderVehicleList() {
+  const cur = currentVehicle();
+  els.vehicleSummary.textContent = `${cur.label} · ${cur.ref}`;
+  els.vehicleTrack.innerHTML = '';
+  for (const v of VEHICLES) {
+    const btn = document.createElement('button');
+    btn.className = `vehicle-card${v.id === cur.id ? ' selected' : ''}`;
+    btn.dataset.vehicle = v.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', v.id === cur.id ? 'true' : 'false');
+    btn.innerHTML = `
+      <img class="v-sprite" alt="" loading="lazy" draggable="false">
+      <div class="v-label"></div>
+      <div class="v-ref"></div>
+      <div class="v-dims"></div>`;
+    btn.querySelector('.v-label').textContent = v.label;
+    btn.querySelector('.v-ref').textContent = v.ref;
+    btn.querySelector('.v-dims').textContent =
+      `${Math.round(v.length * 1000)}×${Math.round(v.width * 1000)} mm · 轴距 ${Math.round(v.wheelbase * 1000)}`;
+    btn.addEventListener('click', () => {
+      if (v.id === currentVehicle().id) return;
+      setVehicle(v.id);
+      preloadCarSprite(v.id);
+      storage.saveVehicleId(v.id);
+      resumeId = null; // a half-finished run was in the old car
+      showMenu();
+    });
+    const img = btn.querySelector('img.v-sprite');
+    img.src = carSpriteUrl(v.id);
+    // Same on-screen scale for every car: height ∝ real length (MINI short,
+    // Maybach long), width follows the sprite's own aspect.
+    img.style.height = `${Math.round(64 * v.length / 5.469)}px`;
+    els.vehicleTrack.appendChild(btn);
+  }
+  const sel = els.vehicleTrack.querySelector('.vehicle-card.selected');
+  if (sel) els.vehicleTrack.scrollLeft = Math.max(0, sel.offsetLeft - els.vehicleTrack.offsetLeft - 8);
+}
 
 // ------------------------------------------------------------ custom levels
 
@@ -422,12 +467,19 @@ function updateHud(g) {
   setText(els.crashes, 'crashes', String(g.crashes));
   els.starCrash.hidden = g.crashes > 0;
   setText(els.fps, 'fps', g.fps ? String(g.fps) : '–');
+  // Front-wheel angle (the sprite's wheels are tucked under the body).
+  const pct = Math.max(-1, Math.min(1, (g.steer * 180 / Math.PI) / currentVehicle().maxSteerDeg));
+  if (Math.abs(pct - (hudCache.steerPct ?? 2)) > 0.01) {
+    hudCache.steerPct = pct;
+    const needle = $('#steer-needle');
+    if (needle) needle.style.transform = `translateX(${Math.round(pct * 30)}px)`;
+  }
 }
 
 // ------------------------------------------------------------ success
 
 function showSuccess(result) {
-  const { best, isNewBest, previous } = storage.recordResult(current.id, result);
+  const { best, isNewBest, previous } = storage.recordResult(current.id, result, currentVehicle().id);
   const revStar = result.reversals <= current.par, crashStar = result.crashes === 0;
   const perfect = revStar && crashStar;
   $('#success-icon').textContent = perfect ? '★' : '✓';
@@ -482,6 +534,18 @@ function closeEditor() {
   els.editorView.hidden = true;
 }
 
+// Sprites load async; refresh menu thumbnails (vector → sprite) as they land.
+let spriteThumbTimer = 0;
+onCarSpriteLoad(() => {
+  if (els.menuView.hidden) return;
+  clearTimeout(spriteThumbTimer);
+  spriteThumbTimer = setTimeout(() => {
+    if (els.menuView.hidden) return;
+    renderThumbnails(els.track, SCENARIOS);
+    if (!els.groupOverlay.hidden) renderThumbnails(els.levelGrid, SCENARIOS);
+  }, 120);
+});
+
 function showMenu(group = null, { scrollCustom = false } = {}) {
   closeEditor();
   if (current) resumeId = game.state === 'playing' ? current.id : null;
@@ -494,9 +558,10 @@ function showMenu(group = null, { scrollCustom = false } = {}) {
   els.menuView.hidden = false;
   els.successOverlay.hidden = true;
   els.options.hidden = true;
-  const progress = storage.loadProgress();
+  const progress = storage.loadProgress(currentVehicle().id);
   const wasMenu = !els.menuView.hidden && els.track.childElementCount > 0;
   const keepScroll = els.track.scrollLeft;
+  renderVehicleList();
   buildGroupCards(els.track, GROUPS, SCENARIOS, progress);
   if (wasMenu) els.track.scrollLeft = keepScroll;
   if (group) {
@@ -549,6 +614,7 @@ function showGame(id) {
   els.groupOverlay.hidden = true;
   document.body.classList.remove('modal-open');
   els.title.textContent = s.title;
+  $('#hud-vehicle').textContent = `${currentVehicle().label} · ${currentVehicle().ref}`;
   document.title = `${s.title} · Parking Trainer`;
   input.enabled = true;
   const resuming = resumeId === id && game.scenario === s && game.state === 'playing';
